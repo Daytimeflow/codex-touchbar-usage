@@ -130,7 +130,7 @@ final class CodexAppServerClient {
                     "clientInfo": [
                         "name": "codex_touchbar_usage",
                         "title": "Codex Touch Bar Usage",
-                        "version": "0.3.6"
+                        "version": "0.5.0"
                     ]
                 ]
             ],

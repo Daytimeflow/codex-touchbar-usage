@@ -47,7 +47,7 @@ else
     -target "${TARGET_TRIPLE}" \
     -I "${DIRECT_BUILD_DIR}" \
     -L "${DIRECT_BUILD_DIR}" \
-    -lCodexTouchBarCore \
+    -lCodexTouchBarCore -lsqlite3 \
     "${PACKAGE_DIR}"/Sources/CodexTouchBarHelper/*.swift \
     -o "${DIRECT_BUILD_DIR}/CodexTouchBarHelper"
 

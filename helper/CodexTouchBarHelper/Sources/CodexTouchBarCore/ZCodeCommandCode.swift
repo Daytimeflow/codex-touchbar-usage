@@ -11,9 +11,9 @@ final class ZCodeCommandCodeClient {
     private let reader: ZCodeCredentialReader
     init(zcodeHome: URL) { reader = ZCodeCredentialReader(zcodeHome: zcodeHome) }
 
-    func fetchResult() async -> Result<ZCodeCommandCodeUsage, ZCodeClientError> {
+    func fetchResult(apiKey: String? = nil) async -> Result<ZCodeCommandCodeUsage, ZCodeClientError> {
         do {
-            guard let key = reader.discover().commandCodeKey else { throw ZCodeClientError.missingAPIKey }
+            guard let key = apiKey ?? reader.discover().commandCodeKey else { throw ZCodeClientError.missingAPIKey }
             async let credits = ZCodeHTTP.get(
                 url: URL(string: "https://api.commandcode.ai/alpha/billing/credits")!, apiKey: key, commandCode: true)
             async let subscription = optionalSubscription(key: key)

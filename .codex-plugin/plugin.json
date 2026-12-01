@@ -1,32 +1,40 @@
 {
   "name": "codex-touchbar-usage",
-  "version": "0.3.6",
-  "description": "Show Codex quota, reset cards, and token usage on a MacBook Touch Bar through a native macOS helper.",
+  "version": "0.5.0",
+  "description": "AgentBar: Native MacBook Pro Touch Bar quota, reset-card, and token monitor for 6 AI coding harnesses (Codex, Antigravity, Claude Code, OpenCode, DeepSeek Harness, ZCode) with automatic model-to-subscription routing.",
   "author": {
     "name": "Daytimeflow"
   },
   "keywords": [
+    "agentbar",
     "codex",
+    "claude-code",
+    "antigravity",
+    "opencode",
+    "deepseek-harness",
+    "zcode",
     "touchbar",
-    "usage",
+    "quota",
+    "token-tracker",
     "macos",
     "swift"
   ],
   "skills": "./skills/",
   "interface": {
-    "displayName": "Codex Touch Bar Usage",
-    "shortDescription": "Show Codex quota and reset cards on the MacBook Touch Bar.",
-    "longDescription": "Codex Touch Bar Usage installs a lightweight native macOS helper that reads official Codex quota, reset-card availability, reset times, and account token usage, then renders them on Touch Bar only while Codex is frontmost.",
+    "displayName": "AgentBar",
+    "shortDescription": "Native Touch Bar quota & token monitor for 6 AI coding harnesses.",
+    "longDescription": "AgentBar (formerly Codex Touch Bar Usage) installs a lightweight native Swift/AppKit macOS helper that monitors quota balances, reset cards, and token usage across Codex/ChatGPT/WebCodex, Antigravity, Claude Code, OpenCode, DeepSeek Harness (DSH), and ZCode. It auto-switches panels on foreground focus, auto-routes left quota bars to the active model's subscription pool, supports tap-to-expand 5-column details, and includes a macOS menu bar status entry.",
     "developerName": "Daytimeflow",
     "category": "Productivity",
     "capabilities": [
       "Local scripts",
       "Touch Bar",
+      "Menu bar control",
       "Native macOS helper"
     ],
     "defaultPrompt": [
-      "Install the Codex Touch Bar usage helper.",
-      "Check my Codex usage helper status."
+      "Install the AgentBar Touch Bar usage helper.",
+      "Check AgentBar status across all 6 AI coding harnesses."
     ],
     "brandColor": "#BFFF61"
   }

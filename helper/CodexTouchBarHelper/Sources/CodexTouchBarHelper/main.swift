@@ -93,6 +93,177 @@ if arguments.contains("--once-json") {
     }
 }
 
+private func printDiagnostic<T: Encodable>(_ value: T) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    FileHandle.standardOutput.write(try encoder.encode(value) + Data([10]))
+}
+
+private struct HarnessDiagnostic: Encodable {
+    let title: String
+    let health: PanelHealth
+    let summaryRow1: String
+    let summaryRow2: String
+    let updatedAt: Int?
+    let activeModel: String?
+    let subscriptionPool: SubscriptionPool
+    let subscriptionLabel: String
+
+    init(_ panel: TouchBarPanelModel, signal: ActiveModelSignal?, route: SubscriptionRoute) {
+        title = panel.title
+        health = panel.health
+        summaryRow1 = panel.summaryRow1
+        summaryRow2 = panel.summaryRow2
+        updatedAt = panel.updatedAt
+        activeModel = signal?.modelID
+        subscriptionPool = route.pool
+        subscriptionLabel = route.subscriptionLabel
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case title, health, summaryRow1, summaryRow2, updatedAt, activeModel, subscriptionPool, subscriptionLabel
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(title, forKey: .title)
+        try container.encode(health, forKey: .health)
+        try container.encode(summaryRow1, forKey: .summaryRow1)
+        try container.encode(summaryRow2, forKey: .summaryRow2)
+        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(activeModel, forKey: .activeModel)
+        try container.encode(subscriptionPool, forKey: .subscriptionPool)
+        try container.encode(subscriptionLabel, forKey: .subscriptionLabel)
+    }
+}
+
+private struct HarnessDiagnostics: Encodable {
+    let enabledHarnesses: [HarnessID]
+    let refreshIntervalSeconds: TimeInterval
+    let accessibilityTrusted: Bool
+    let harnesses: [String: HarnessDiagnostic]
+}
+
+private func claudeDiagnostic(store: ClaudeUsageStore, maxPasses: Int) async -> ClaudeUsageSnapshot {
+    var snapshot = await store.refreshLocal()
+    for _ in 1..<maxPasses {
+        guard await store.hasPendingWork else { break }
+        snapshot = await store.refreshLocal()
+    }
+    return snapshot
+}
+
+private func withDiagnosticCache(_ names: [String], from source: URL,
+                                 run: (URL) async throws -> Void) async throws {
+    let files = FileManager.default
+    let scratch = files.temporaryDirectory.appendingPathComponent("touchbar-diagnostics-" + UUID().uuidString)
+    try files.createDirectory(at: scratch, withIntermediateDirectories: false,
+                              attributes: [.posixPermissions: 0o700])
+    defer { try? files.removeItem(at: scratch) }
+    // Let incremental stores reuse their progress while keeping writes in this private directory.
+    for name in names {
+        try? files.copyItem(at: source.appendingPathComponent(name), to: scratch.appendingPathComponent(name))
+    }
+    try await run(scratch)
+}
+
+if arguments.contains("--dsh-once-json") {
+    try printDiagnostic(await DSHUsageStore().refreshLocal())
+    exit(0)
+}
+
+let diagnosticsCache = configuration.codexHome.appendingPathComponent("touchbar-usage")
+
+if arguments.contains("--opencode-once-json") {
+    try await withDiagnosticCache(["opencode-stats-cache.json"], from: diagnosticsCache) { cache in
+        let store = OpenCodeUsageStore(cacheDirectory: cache)
+        let local = await store.refreshLocal()
+        let snapshot = arguments.contains("--no-remote") ? local : await store.refreshRemote()
+        try printDiagnostic(snapshot)
+    }
+    exit(0)
+}
+
+if arguments.contains("--claude-once-json") {
+    try await withDiagnosticCache(["claude-stats-cache.json"], from: diagnosticsCache) { cache in
+        let store = ClaudeUsageStore(cacheDirectory: cache)
+        try printDiagnostic(await claudeDiagnostic(store: store, maxPasses: 64))
+    }
+    exit(0)
+}
+
+if arguments.contains("--antigravity-once-json") {
+    try await withDiagnosticCache(["antigravity-stats-cache.json"], from: diagnosticsCache) { cache in
+        let store = AntigravityUsageStore(cacheDirectory: cache)
+        var snapshot = await store.refreshLocal()
+        for _ in 1..<64 {
+            guard await store.hasPendingWork else { break }
+            snapshot = await store.refreshLocal()
+        }
+        try printDiagnostic(snapshot)
+    }
+    exit(0)
+}
+
+if arguments.contains("--harnesses-json") {
+    let config = HarnessConfig.load()
+    try await withDiagnosticCache(
+        ["token-stats-cache.json", "opencode-stats-cache.json", "claude-stats-cache.json", "antigravity-stats-cache.json"],
+        from: diagnosticsCache
+    ) { cache in
+        var readOnlyConfiguration = configuration
+        readOnlyConfiguration.tokenStatsCacheFile = cache.appendingPathComponent("token-stats-cache.json")
+        let codexStore = UsageStore(configuration: readOnlyConfiguration)
+        let codex = cachedCodexUsage(from: codexStore, cacheFile: configuration.cacheFile)
+            ?? codexStore.resolveLocalTokenUsage()
+        let zcode = await ZCodeUsageStore().cachedSnapshot()
+        let dsh = await DSHUsageStore().refreshLocal()
+        let opencode = await OpenCodeUsageStore(cacheDirectory: cache).refreshLocal()
+        let claude = await claudeDiagnostic(store: ClaudeUsageStore(cacheDirectory: cache), maxPasses: 64)
+        let agyStore = AntigravityUsageStore(cacheDirectory: cache)
+        var antigravity = await agyStore.refreshLocal()
+        for _ in 1..<64 {
+            guard await agyStore.hasPendingWork else { break }
+            antigravity = await agyStore.refreshLocal()
+        }
+        var zcodeSignal: ActiveModelSignal?
+        if AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "dev.zcode.app" {
+            var delivered = false
+            let monitor = ZCodeModelMonitor { selection in
+                zcodeSignal = selection?.activeModelSignal()
+                delivered = true
+            }
+            monitor.start()
+            let deadline = Date().addingTimeInterval(1)
+            while !delivered, Date() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
+            monitor.stop()
+        }
+        let signals: [HarnessID: ActiveModelSignal] = [
+            .codex: ActiveModelSignal.latestCodexSession(codexHome: configuration.codexHome),
+            .zcode: zcodeSignal,
+            .dsh: dsh.activeSignal,
+            .opencode: opencode.activeSignal,
+            .claude: claude.activeSignal,
+            .antigravity: antigravity.activeSignal
+        ].compactMapValues { $0 }
+        let pools = SubscriptionPoolSnapshots(codex: codex, zcode: zcode, dsh: dsh, opencode: opencode,
+                                              claude: claude, antigravity: antigravity)
+        let panels = HarnessID.allCases.map { harness in
+            let signal = signals[harness]
+            let result = SubscriptionPanelComposer.compose(harness: harness, signal: signal, pools: pools,
+                                                           codexHealthOverride: harness == .codex ? .stale : nil)
+            return (harness.rawValue, HarnessDiagnostic(result.model, signal: signal, route: result.route))
+        }
+        try printDiagnostic(HarnessDiagnostics(
+            enabledHarnesses: config.enabledHarnesses,
+            refreshIntervalSeconds: config.refreshIntervalSeconds,
+            accessibilityTrusted: AXIsProcessTrusted(),
+            harnesses: Dictionary(uniqueKeysWithValues: panels)
+        ))
+    }
+    exit(0)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate(configuration: configuration)
 app.delegate = delegate

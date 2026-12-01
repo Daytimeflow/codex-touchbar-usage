@@ -91,6 +91,19 @@ struct ZCodeCredentialReader {
                 let baseURL = firstNonEmptyString([api?["baseUrl"], api?["baseURL"]])
                 let access = config["access"] as? [String: Any]
                 let key = firstNonEmptyString([access?["apiKey"]])
+                let configuredURLs = [api?["baseUrl"], api?["baseURL"]].compactMap { $0 }
+                let trustedGLM = configuredURLs.isEmpty
+                    ? id == "builtin:bigmodel-coding-plan"
+                    : configuredURLs.allSatisfy { value in
+                        guard let endpoint = firstNonEmptyString([value]), let url = URL(string: endpoint) else {
+                            return false
+                        }
+                        return url.scheme?.lowercased() == "https" && url.host?.lowercased() == "open.bigmodel.cn"
+                            && url.user == nil && url.password == nil && (url.port == nil || url.port == 443)
+                    }
+                if trustedGLM {
+                    glmKey = key ?? glmKey
+                }
                 if let baseURL, isCommandCodeBaseURL(baseURL) {
                     commandCodeProviderIDs.insert(id)
                     commandCodeKey = key ?? commandCodeKey
@@ -131,7 +144,7 @@ struct ZCodeCredentialReader {
                                      commandCodeProviderIDs: credentials.commandCodeProviderIDs)
     }
 
-    private func readFallbackGoKey() -> String? {
+    func readFallbackGoKey() -> String? {
         guard
             let root = readObject(from: fallbackAuthURL),
             let provider = root["opencode-go"] as? [String: Any]

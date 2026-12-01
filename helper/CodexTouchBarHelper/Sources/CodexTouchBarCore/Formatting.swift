@@ -15,21 +15,41 @@ public enum UsageFormatting {
     }
 
     public static func percentLabel(_ value: Double?) -> String {
-        guard let value else { return "--%" }
-        if abs(value - value.rounded()) < 0.05 {
-            return "\(Int(value.rounded()))%"
+        guard let value, value.isFinite else { return "--%" }
+        if abs(value - value.rounded()) < 0.05, let rounded = Int(exactly: value.rounded()) {
+            return "\(rounded)%"
         }
         return String(format: "%.1f%%", value)
     }
 
-    public static func resetLabel(_ timestamp: Int?) -> String {
-        guard let timestamp, timestamp > 0 else { return "--/-- --:--" }
+    private static let dateLock = NSLock()
+    private static let resetFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = .autoupdatingCurrent
         formatter.dateFormat = "MM/dd HH:mm"
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))
+        return formatter
+    }()
+
+    public static func resetLabel(_ timestamp: Int?) -> String {
+        guard let timestamp, timestamp > 0 else { return "--/-- --:--" }
+        dateLock.lock()
+        defer { dateLock.unlock() }
+        return resetFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))
+    }
+
+    public static func currency(_ amount: Double?, symbol: String = "$") -> String {
+        guard let amount, amount.isFinite else { return "--" }
+        return symbol + String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), amount)
+    }
+
+    public static func shortModelName(_ raw: String?) -> String {
+        guard let raw, !raw.isEmpty else { return "--" }
+        let name = raw.split(separator: "/").last.map(String.init) ?? raw
+        let stripped = name.replacingOccurrences(of: "^claude-|-?[0-9]{8}$", with: "", options: .regularExpression)
+        return stripped.replacingOccurrences(of: #"^(opus|sonnet|haiku)-(\d+)-(\d+)$"#,
+                                             with: "$1-$2.$3", options: .regularExpression)
     }
 
     public static func resetCreditCountLabel(_ availableCount: Int?) -> String {

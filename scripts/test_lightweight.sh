@@ -8,5 +8,5 @@ PACKAGE="${ROOT}/helper/CodexTouchBarHelper"
 swiftc -g -parse-as-library \
   "${PACKAGE}"/Sources/CodexTouchBarCore/*.swift \
   "${PACKAGE}/Sources/CodexTouchBarHelper/LogChangeMonitor.swift" \
-  "${PACKAGE}/Tests/LightweightHarness.swift" -o "${BUILD}/test-lightweight"
+  "${PACKAGE}/Tests/LightweightHarness.swift" -lsqlite3 -o "${BUILD}/test-lightweight"
 "${BUILD}/test-lightweight"

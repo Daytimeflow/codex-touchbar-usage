@@ -1,11 +1,13 @@
 <div align="center">
-  <img src="assets/logo.svg" width="112" alt="Codex Touch Bar Usage logo">
-  <h1>Codex Touch Bar Usage</h1>
+  <img src="assets/logo.svg" width="112" alt="AgentBar logo">
+  <h1>AgentBar</h1>
+  <p><sub>formerly <strong>Codex Touch Bar Usage</strong> · repository URL &amp; Homebrew Tap kept intact for compatibility</sub></p>
   <p>
-    A native MacBook Pro Touch Bar usage plugin built for Codex.
+    <strong>Native MacBook Pro Touch Bar quota, reset-card &amp; token monitor for 6 AI Coding Agent Harnesses.</strong>
   </p>
   <p>
-    Put Codex quota, reset cards, reset times, and token usage directly on your Touch Bar.
+    Built for <strong>Codex / ChatGPT / WebCodex</strong>, <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>OpenCode</strong>, <strong>DeepSeek Harness (DSH)</strong>, and <strong>ZCode</strong> —<br>
+    auto-switches panels by foreground app, and auto-switches quota subscriptions by the active model in your conversation.
   </p>
 </div>
 
@@ -17,76 +19,84 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-111?style=flat-square)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Daytimeflow/codex-touchbar-usage?style=flat-square&color=8DFF55)](https://github.com/Daytimeflow/codex-touchbar-usage/releases/latest)
-[![macOS](https://img.shields.io/badge/macOS-Touch%20Bar-111?style=flat-square&logo=apple)](#requirements)
-[![Swift](https://img.shields.io/badge/Swift-native%20AppKit-F05138?style=flat-square&logo=swift&logoColor=white)](helper/CodexTouchBarHelper)
-[![Codex](https://img.shields.io/badge/Codex-Touch%20Bar%20Plugin-8DFF55?style=flat-square)](#features)
-[![Homebrew](https://img.shields.io/badge/Homebrew-tap-FBB040?style=flat-square&logo=homebrew&logoColor=111)](#installation)
+[![macOS](https://img.shields.io/badge/macOS-12%2B%20Touch%20Bar-111?style=flat-square&logo=apple)](#requirements)
+[![Swift](https://img.shields.io/badge/Swift-Native%20AppKit-F05138?style=flat-square&logo=swift&logoColor=white)](helper/CodexTouchBarHelper)
+[![Harnesses](https://img.shields.io/badge/AI%20Harnesses-6%20Supported-8DFF55?style=flat-square)](#supported-harnesses--data-sources)
+[![Homebrew](https://img.shields.io/badge/Homebrew-Tap-FBB040?style=flat-square&logo=homebrew&logoColor=111)](#installation)
 
 </div>
 
-![Codex Touch Bar Usage animated demo](assets/demo.gif)
+<p align="center">
+  <img src="assets/multi-harness-showcase.png" alt="AgentBar v0.5.0 multi-harness native Touch Bar showcase">
+</p>
+<p align="center"><sub>Authentic 1440×60 @2x OLED AppKit captures across 6 AI coding harnesses, cross-subscription auto-routing, and the tap-to-expand 5-column detail view.</sub></p>
 
-<p align="center"><sub>Quota, reset cards, and token usage appear when Codex is focused; system controls return when you switch away.</sub></p>
+<p align="center">
+  <img src="assets/demo.gif" alt="AgentBar animated Touch Bar focus switching demo">
+</p>
+<p align="center"><sub>Live focus switching: appears automatically when a supported AI coding harness is frontmost; hides and restores the macOS Control Strip when you switch away.</sub></p>
 
-## Overview
+---
 
-**Codex Touch Bar Usage** is a native Touch Bar plugin built specifically for frequent Codex users. It puts the usage information you keep checking directly above your keyboard.
+## Why AgentBar
 
-When Codex is the frontmost app, the helper temporarily presents a compact usage panel on the Touch Bar. When you switch away, it hides automatically and the system Control Strip, including brightness and volume controls, comes back.
+### 1. Focus-Aware Across 6 AI Coding Harnesses
+Driven directly by `NSWorkspace.didActivateApplicationNotification` (~**0.03 ms** dispatch). Focusing **Codex / ChatGPT / WebCodex**, **Antigravity**, **Claude Code**, **OpenCode**, **DeepSeek Harness (DSH)**, or **ZCode** presents its Touch Bar strip immediately. Switching to any other app restores macOS brightness, volume, and system controls — with **zero background polling and zero network traffic while hidden**.
 
-It is not Electron, not a WebView, and not a fragile pile of separate Touch Bar items. The UI is a single native AppKit-drawn `NSTouchBar` custom view, which keeps layout stable, refreshes lightly, and responds quickly.
+### 2. Universal Harness × Subscription Auto-Routing (v0.5.0)
+Modern coding workflows routinely mix multiple models and subscriptions inside a single desktop client. AgentBar v0.5.0 decouples the **active harness** from the **active subscription pool**:
+- Whenever you switch models or custom endpoints inside **DSH**, **Antigravity**, **Claude Code**, **OpenCode**, or **ZCode**, the **left quota bars automatically route to the matching subscription pool** (`Codex Official`, `Antigravity Gemini`, `Antigravity 3P`, `OpenCode Go`, `GLM Coding Plan`, `CommandCode GOAT`, or `Pay-as-you-go API` telemetry);
+- Meanwhile, the **right-side summary stays anchored to the active harness's own token / cost totals** — so switching apps switches panels, and switching models switches subscriptions.
 
-## Features
+### 3. Native OLED Instrument UI · Tap-to-Expand · Menu Bar Control
+- **Pure Swift + AppKit `NSTouchBar` Custom View**: no Electron, no WebView; crisp partial-fill capsules, warning thresholds, and reset-card slots rendered natively at @2x OLED sharpness.
+- **Tap Any Panel for 5-Column Details**: tap anywhere on the Touch Bar to expand full multi-window & multi-subscription breakdowns (5h / weekly / monthly / Gem / 3P / GLM / latest model / cache hit ratio), and tap again to collapse.
+- **Lightweight macOS Menu Bar Status Entry**: switch between **Auto-Follow Frontmost App** and **Lock Harness**, trigger **Refresh Now**, jump straight to **Accessibility Settings**, or open diagnostic logs.
 
-| Module | What it shows |
-| --- | --- |
-| Identity | White italic `Codex` title |
-| Main quota | Automatically detects the official window duration and shows balance capsules, remaining amount, and reset time |
-| Reset cards | Shows the available count and earliest expiration so earned resets do not expire unnoticed |
-| Token usage | Yesterday's tokens and lifetime tokens, formatted in `万` / `亿` units |
-| Frontmost app awareness | Shows only when Codex is focused, hides when you switch away |
-| Lightweight refresh | Normally refreshes about every 30 seconds; after a reset card is used, follows up about every 8 seconds for up to 3 minutes; stops while hidden |
+### 4. Privacy & Read-Only Discipline
+- **Zero content collection**: prompts, chat transcripts, API keys, access tokens, and account emails are never logged, uploaded, or persisted.
+- **Zero credential races**: strictly read-only over existing local configs and session logs; never forces `account/read` token refreshes while polling (avoiding refresh-token races with desktop apps).
+- **Never fabricates quota**: after a reset card is spent, AgentBar polls at ~8 s intervals (up to 3 min) until the upstream cycle genuinely updates — never faking `100%`, and surfacing stale/error states explicitly.
 
-## Why This Project
+---
 
-This source checkout includes **ZCode support** that follows the current conversation's model picker without waiting for a request. GLM / OpenCode Go / CommandCode GOAT use their own quota sources. GPT conversations show the official quota, reset cards, and account tokens of the locally signed-in Codex account, not Sub2API or its routed account. Go / GOAT retain today's tokens and weekly remaining balance; GLM retains today's and cumulative tokens. Model following requires macOS Accessibility permission for the helper; it reads the picker only and records no chat content. Published archives do not include this extension; install from this checkout. See [ZCode usage](docs/zcode-usage.md) for details.
+## Supported Harnesses & Data Sources
 
-| Design priority | Codex Touch Bar Usage |
-| --- | --- |
-| Codex-first | Built around official main quota, reset cards, reset times, and yesterday / lifetime tokens instead of a generic dashboard |
-| Official account totals | Prefers the official Codex app-server data, matching the token totals shown on the profile page |
-| Focus-aware | Appears only while Codex / ChatGPT is frontmost, then restores brightness, volume, and other system controls |
-| Native and lightweight | One Swift + AppKit custom view with no Electron / WebView; app focus is event-driven and refresh stops while hidden |
-| Complete at a glance | Partial-fill balance capsules plus remaining percentages, reset-card count, earliest expiration, and account token totals |
+| Harness | Default Bundle IDs / Names | Quota / Subscription Source | Local Token / Cost Source | Active-Model Routing Signal |
+| --- | --- | --- | --- | --- |
+| **Codex / ChatGPT / WebCodex** | `com.openai.codex`<br>`dev.webcodex.desktop`<br>`Codex` / `ChatGPT` / `WebCodex Desktop` | Official app-server `account/rateLimits/read` (reset-card fallback `wham/rate-limit-reset-credits`) | Official `account/usage/read`; offline fallback `~/.codex/sessions/*.jsonl` | `~/.codex/sessions/*.jsonl` (`turn_context`) → `Codex Official` |
+| **Antigravity (`AGY`)** | `com.google.antigravity`<br>`Antigravity` | Local Cockpit Tools cache `~/.cockpit_tools/cache/quota_api_v1_desktop/` & `platform-quota-history-v1.sqlite` (Gemini 5h/1W & 3P 5h/1W) | `~/.gemini/antigravity/brain/` transcripts & `conversation_summaries.db` | Latest transcript model (Gemini → `Gem` pool; third-party models → `3P` pool) |
+| **Claude Code (`Claude`)** | `com.anthropic.claudefordesktop`<br>`Claude` | Auto-routes by custom endpoint / model (`GLM Coding Plan`, `OpenCode Go`, `GOAT`, `Codex Official`, or `Pay-as-you-go API`) | `~/.claude/projects/` incremental JSONL stats (with cache hit ratio) | `~/.claude/settings.json` custom base URL + latest `projects/` JSONL model |
+| **OpenCode (`OpenC`)** | `ai.opencode.desktop`<br>`OpenCode` | Official OpenCode Go endpoint (`~/.local/share/opencode/auth.json` or ZCode Go credentials) + cross-pool routing | `~/.local/share/opencode/opencode.db` read-only incremental SQLite scan | `~/.local/state/opencode/model.json` + newest `opencode.db` message model/provider |
+| **DeepSeek Harness (`DSH`)** | `com.deepseek.dsh`<br>`DeepSeek Harness` / `DSH` | Auto-routes by active model/provider (GPT → `Codex Official`, Go → `OpenCode Go`, GOAT → `GOAT`, GLM → `GLM`, DeepSeek/OpenRouter/API → `API` telemetry) | `~/.dsh/storages/cost-meter/ledger.json` & `~/.dsh/storages/dsh-opencode/requests.jsonl` | `~/.dsh/profiles/desktop/cordis.patch.yml` & `requests.jsonl` |
+| **ZCode (`ZCode`)** | `dev.zcode.app`<br>`ZCode` | Official `GLM Coding Plan`, `OpenCode Go`, `CommandCode GOAT` endpoints; GPT routes to local Codex Official login (not Sub2API) | `~/.zcode/` incremental rollout totals (see [docs/zcode-usage.md](docs/zcode-usage.md)) | Read-only macOS Accessibility observation of the visible model picker (follows selection before sending) |
 
-## Who Is This For
+> Caches and logs live in `~/.codex/touchbar-usage/`. The Codex app-server is launched briefly only when refreshing official Codex data and exits immediately afterward.
 
-- People who use Codex, Codex CLI, or Codex Desktop for long sessions every day;
-- People who want to know how much main Codex quota remains and whether a reset card is close to expiring;
-- People who want yesterday and lifetime token usage without opening the profile page repeatedly;
-- People with a Touch Bar MacBook Pro who want that strip to be useful again.
-
-Keywords: `Codex Touch Bar`, `Codex usage`, `Codex token tracker`, `Codex quota`, `MacBook Pro Touch Bar plugin`.
+---
 
 ## Requirements
 
 - MacBook Pro with Touch Bar
 - macOS 12 or later
-- The latest Codex / ChatGPT desktop app installed (the new shell still hosts Codex services)
-- Signed in to Codex, with `~/.codex/auth.json` available locally
-- Homebrew / GitHub Release installs do not require Swift; source installation requires full Xcode or Command Line Tools
+- Any one or more of the 6 supported AI Coding Agent Harnesses installed (official Codex quota requires a local `~/.codex/auth.json`)
+- Homebrew / GitHub Release installs require no Swift toolchain; source builds require Xcode or Command Line Tools
 
-> Note: this project uses macOS private system-modal Touch Bar capabilities. It is intended for local personal use and open-source learning, not App Store distribution.
+> Note: AgentBar uses macOS private system-modal Touch Bar capabilities. It is designed for local developer workflows and open-source use, not App Store distribution.
+
+---
 
 ## Installation
 
 ### Homebrew (recommended)
 
+The Homebrew Cask retains the original package identifier for seamless upgrades:
+
 ```bash
 brew install --cask daytimeflow/tap/codex-touchbar-usage
 ```
 
-The cask installs the helper, registers its LaunchAgent, and starts it immediately. No separate `brew services start` command is needed.
+The cask installs `CodexTouchBarHelper.app`, registers its LaunchAgent, and starts it immediately — no `brew services start` required.
 
 Upgrade:
 
@@ -97,18 +107,18 @@ brew upgrade --cask codex-touchbar-usage
 
 ### GitHub Release (Apple Silicon)
 
-Download `CodexTouchBarUsage-v0.3.6-arm64.zip` and its `.sha256` file from [Releases](https://github.com/Daytimeflow/codex-touchbar-usage/releases/latest):
+Download `CodexTouchBarUsage-v0.5.0-arm64.zip` and its `.sha256` checksum from [Releases](https://github.com/Daytimeflow/codex-touchbar-usage/releases/latest):
 
 ```bash
-shasum -a 256 -c CodexTouchBarUsage-v0.3.6-arm64.zip.sha256
-unzip CodexTouchBarUsage-v0.3.6-arm64.zip
-cd CodexTouchBarUsage-v0.3.6-arm64
+shasum -a 256 -c CodexTouchBarUsage-v0.5.0-arm64.zip.sha256
+unzip CodexTouchBarUsage-v0.5.0-arm64.zip
+cd CodexTouchBarUsage-v0.5.0-arm64
 ./install.sh
 ```
 
-The prebuilt app is ad-hoc signed and not yet Apple-notarized. Verify its SHA-256 first. If Gatekeeper blocks it, open System Settings → Privacy & Security, approve **Open Anyway**, then start the helper again. You can also install from source to compile it locally.
+> Prebuilt archives are ad-hoc signed and not yet Apple-notarized. Verify the SHA-256 first. If Gatekeeper blocks launch, approve **Open Anyway** in System Settings → Privacy & Security and restart the helper — or compile locally from source below.
 
-### Install from source
+### Install from Source
 
 ```bash
 git clone https://github.com/Daytimeflow/codex-touchbar-usage.git
@@ -116,225 +126,131 @@ cd codex-touchbar-usage
 ./scripts/install_touchbar_helper.sh
 ```
 
-The installer will:
+The installer builds the native Swift helper to `~/Applications/CodexTouchBarHelper.app`, registers `~/Library/LaunchAgents/com.local.codex-touchbar-helper.plist` for login startup, and launches it immediately.
 
-- build the native Swift helper;
-- install it to `~/Applications/CodexTouchBarHelper.app`;
-- register a LaunchAgent at `~/Library/LaunchAgents/com.local.codex-touchbar-helper.plist`;
-- enable login startup;
-- start the background helper.
-
-Open Codex and focus its window. The Touch Bar usage panel should appear.
-
-## Manual Start
-
-If you do not see the Touch Bar panel after a reboot, start it manually once:
+### Uninstall
 
 ```bash
-./scripts/start_touchbar_helper.sh
-```
-
-Check status:
-
-```bash
-launchctl print-disabled gui/$(id -u) | grep com.local.codex-touchbar-helper
-launchctl print gui/$(id -u)/com.local.codex-touchbar-helper
-```
-
-Expected output includes:
-
-```text
-com.local.codex-touchbar-helper => enabled
-state = running
-```
-
-## Update
-
-Homebrew installation:
-
-```bash
-brew update
-brew upgrade --cask codex-touchbar-usage
-```
-
-Source installation:
-
-```bash
-git pull
-./scripts/install_touchbar_helper.sh
-```
-
-## Uninstall
-
-Homebrew installation:
-
-```bash
+# Homebrew
 brew uninstall --cask codex-touchbar-usage
-```
 
-Release installation (from the extracted folder):
-
-```bash
+# Release archive (from extracted directory)
 ./uninstall.sh
-```
 
-Source installation (from the repository):
-
-```bash
+# Source checkout
 ./scripts/uninstall_touchbar_helper.sh
 ```
 
-It removes:
+Uninstall removes only `~/Applications/CodexTouchBarHelper.app`, the LaunchAgent plist, and the running helper process. It never deletes `~/.codex`, credentials, or any agent conversation history.
 
-- `~/Applications/CodexTouchBarHelper.app`
-- `~/Library/LaunchAgents/com.local.codex-touchbar-helper.plist`
-- the running `CodexTouchBarHelper` process
+---
 
-It does not delete your Codex login information and does not remove `~/.codex`.
+## Configuration & CLI Diagnostics
 
-## Data Sources
+### Config File: `~/.codex/touchbar-usage/config.json`
 
-| Data | Source |
-| --- | --- |
-| Quota balance / reset times | Official Codex app-server `account/rateLimits/read` |
-| Reset cards | Details returned by the same `account/rateLimits/read`; falls back to `wham/rate-limit-reset-credits` when app-server access is unavailable |
-| Yesterday / lifetime tokens | Official Codex app-server `account/usage/read`, matching the profile page |
-| Local fallback | Codex session JSONL and usage cache, used only when official data is unavailable |
-| Cache | `~/.codex/touchbar-usage/` |
+Works out of the box with zero configuration. To customize enabled harnesses, refresh cadence, or renamed app matchers, create `~/.codex/touchbar-usage/config.json`:
 
-Privacy principles:
-
-- local session contents are not uploaded;
-- access tokens are not logged or printed;
-- only reset-card count and earliest expiration are cached; card IDs and descriptions are discarded;
-- when the helper is hidden, it does not refresh UI or make network requests;
-- app-server starts only briefly for an official data refresh and exits immediately afterward; it is not an additional resident process.
-
-## Refresh Behavior
-
-- When Codex becomes frontmost, the helper immediately requests official data, then refreshes about every 30 seconds;
-- when the reset-card count decreases, it temporarily follows the new quota cycle about every 8 seconds for up to 3 minutes;
-- the upstream service may update the card count before the quota. The helper never fabricates `100%`; it refreshes as soon as the new cycle is actually returned;
-- at most one official request runs at a time, and all timers and network refreshes pause when Codex is not frontmost.
-
-## Useful Commands
-
-Print one current snapshot:
-
-```bash
-~/Applications/CodexTouchBarHelper.app/Contents/MacOS/CodexTouchBarHelper --once-json
+```json
+{
+  "enabledHarnesses": ["codex", "antigravity", "claude", "opencode", "dsh", "zcode"],
+  "refreshIntervalSeconds": 30,
+  "customAppMatchers": {
+    "codex": ["MyCustomCodex"],
+    "claude": ["com.example.claude-wrapper"]
+  }
+}
 ```
 
-Use only local cache/session data:
+- `enabledHarnesses`: choose which of the 6 harnesses to monitor (defaults to all 6).
+- `refreshIntervalSeconds`: foreground refresh interval in seconds, clamped to `10`–`300` (default `30`).
+- `customAppMatchers`: add custom bundle IDs or process names (legacy `CODEX_TOUCHBAR_TARGET_APPS` in LaunchAgent remains supported).
+
+### Diagnostic CLI Commands
+
+Diagnostic commands run against an isolated temporary scratch cache so they never interfere with the resident helper:
 
 ```bash
-~/Applications/CodexTouchBarHelper.app/Contents/MacOS/CodexTouchBarHelper --once-json --no-remote
+HELPER=~/Applications/CodexTouchBarHelper.app/Contents/MacOS/CodexTouchBarHelper
+
+# Inspect all 6 harnesses, active models, and resolved subscription routes in one JSON report
+$HELPER --harnesses-json
+
+# Per-harness single-shot diagnostics
+$HELPER --once-json                  # Codex official snapshot (supports --no-remote, --official-only)
+$HELPER --antigravity-once-json      # Antigravity quota pools & local stats
+$HELPER --claude-once-json           # Claude Code local stats & active route
+$HELPER --opencode-once-json         # OpenCode Go quota & DB stats (supports --no-remote)
+$HELPER --dsh-once-json              # DeepSeek Harness ledger & routing signal
+$HELPER --zcode-once-json            # ZCode subscription snapshot (supports --no-remote)
+$HELPER --zcode-selection-json       # Verify ZCode Accessibility trust & picker model (supports --wait-for-zcode)
+
+# Rebuild the Codex local token stats cache
+$HELPER --rebuild-token-stats
 ```
 
-Rebuild the local token stats cache:
+Inspect service status and logs:
 
 ```bash
-~/Applications/CodexTouchBarHelper.app/Contents/MacOS/CodexTouchBarHelper --rebuild-token-stats
+launchctl print gui/$(id -u)/com.local.codex-touchbar-helper
+tail -f ~/.codex/touchbar-usage/helper.err.log ~/.codex/touchbar-usage/helper.out.log
 ```
 
-View logs:
-
-```bash
-tail -f ~/.codex/touchbar-usage/helper.err.log
-tail -f ~/.codex/touchbar-usage/helper.out.log
-```
-
-If quota data stops updating, check the Codex CLI login first. A desktop app upgrade may require one new authorization:
+If Codex quota stops updating, verify your Codex CLI session:
 
 ```bash
 codex login status
 codex login --device-auth
 ```
 
-The helper does not read or copy private desktop-app credentials. It only uses credentials stored locally by the official Codex CLI. After signing in again, use the `--once-json` command at the start of this section to print an official snapshot and compare it with the Touch Bar value.
+---
 
-## FAQ
+## FAQ & Troubleshooting
 
-### Is this an official Codex plugin?
-
-No. This is a community/personal Codex Touch Bar usage plugin built for local workflows. It does not claim to be official and does not use OpenAI or Codex trademarks as official endorsement.
-
-### The Touch Bar is not lighting up
-
-First confirm the system Touch Bar itself works. If brightness and volume controls are also missing, the macOS Touch Bar service may be stuck. Try:
+### The Touch Bar is completely black
+Confirm whether the system Control Strip (brightness/volume) is visible. If macOS Touch Bar services are stuck, restart them:
 
 ```bash
 killall ControlStrip
-```
-
-If it is still black, you may need to restart the system TouchBarServer:
-
-```bash
+# If still black:
 sudo pkill TouchBarServer
 ```
 
-### The helper is running, but the Codex panel does not appear
+### ZCode model following stopped working after an upgrade or rebuild
+ZCode's pre-send model following relies on read-only macOS **Accessibility** permission. Because prebuilt and local builds are ad-hoc signed, macOS treats a rebuilt `CodexTouchBarHelper.app` as a new binary signature. Open **Accessibility Settings** from the AgentBar menu bar item, remove the old entry, and re-enable `CodexTouchBarHelper.app` (confirm with `--zcode-selection-json` returning `"permissionRequired": false`).
 
-Make sure Codex is the frontmost app:
+### Antigravity shows a stale quota cache warning
+AgentBar reads local quota snapshots maintained by Cockpit Tools under `~/.cockpit_tools/` without initiating its own Google OAuth requests. If the cache is older than 20 minutes, the panel marks itself stale — make sure Cockpit Tools is running and has refreshed recently.
 
-```bash
-launchctl print gui/$(id -u)/com.local.codex-touchbar-helper
-```
+### Why don't token totals tick character by character?
+- **Codex** prioritizes official account-level totals matching your profile page, refreshing every ~30 s (configurable 10–300 s). When a reset card is spent, AgentBar enters a short ~8 s follow-up loop (up to 3 min) until the new quota cycle propagates.
+- **Antigravity / Claude Code / OpenCode / DSH / ZCode** use incremental read-only scans over local databases and JSONL logs, triggered only while the harness is frontmost or locked via the menu bar.
 
-The LaunchAgent matches the following targets by default:
-
-```text
-Codex,ChatGPT,com.openai.codex
-```
-
-If you use a renamed Codex app, edit `CODEX_TOUCHBAR_TARGET_APPS` in the LaunchAgent.
-
-### How much storage does it use, and should I clean it periodically?
-
-The helper stores only small caches and diagnostic logs in `~/.codex/touchbar-usage/`, normally measured in MB. The installer rotates helper logs larger than 2 MB. `~/.codex/sessions/` is Codex task history, not plugin data; deleting it affects historical tasks and context recovery, so do not remove it merely to clean up this plugin.
-
-Check their sizes separately:
+### How much disk space does AgentBar use?
+Only small caches and logs under `~/.codex/touchbar-usage/` (typically a few MB); the installer automatically rotates logs larger than 2 MB. Directories like `~/.codex/sessions/` belong to the AI agents themselves — do not delete them to clean up AgentBar.
 
 ```bash
 du -sh ~/.codex/touchbar-usage ~/.codex/sessions
 ```
 
-### Why does token usage not update character by character?
+### Is AgentBar officially affiliated with any AI provider?
+No. AgentBar is an independent open-source utility and is not affiliated with, authorized by, or endorsed by OpenAI, Google, Anthropic, DeepSeek, OpenCode, or ZCode. Upstream endpoints, local log schemas, and macOS system-modal Touch Bar APIs may change across releases.
 
-The right-side values use the official account totals shown on the Codex profile page and refresh about every 30 seconds. The upstream profile data may update in batches, so it does not change with every generated character; local JSONL increments are only a fallback when official account usage is unavailable.
-
-### Why does quota not change immediately after I use a reset card?
-
-The upstream service may deduct the card first and switch the quota cycle asynchronously. When the card count drops, the helper enters a follow-up mode for up to 3 minutes; once the official endpoint returns the new quota, it normally appears within about 8 seconds. If it is still unchanged after 3 minutes, use the `--once-json` command above to confirm whether the official data has propagated.
+---
 
 ## Development
 
-Build:
-
 ```bash
+# Build the .app bundle (automatically falls back to direct swiftc if only CLT is installed)
 ./scripts/build_touchbar_helper.sh
+
+# Run unit tests
+cd helper/CodexTouchBarHelper && swift test
 ```
 
-Test:
+Keywords: `AgentBar`, `MacBook Pro Touch Bar`, `Codex`, `Claude Code`, `Antigravity`, `OpenCode`, `DeepSeek Harness`, `ZCode`, `AI coding quota monitor`, `token tracker`, `Codex Touch Bar Usage`.
 
-```bash
-cd helper/CodexTouchBarHelper
-swift test
-```
-
-If the machine only has Command Line Tools and SwiftPM is unavailable, the build script automatically falls back to direct `swiftc` compilation.
-
-## Roadmap
-
-- [x] Publish a prebuilt Apple Silicon `.app` Release
-- [x] Support one-line installation through a Homebrew Tap
-- [ ] Add a menu bar status entry
-- [ ] Add configurable refresh intervals
-- [ ] Add more token breakdowns for Codex surfaces
-
-## Disclaimer
-
-This is an unofficial Codex Touch Bar plugin. It is not affiliated with, authorized by, or endorsed by OpenAI or Codex. Codex internal endpoints, session JSONL structures, and macOS system-modal Touch Bar APIs may change across app or system versions. Use it at your own discretion.
+---
 
 ## Support
 

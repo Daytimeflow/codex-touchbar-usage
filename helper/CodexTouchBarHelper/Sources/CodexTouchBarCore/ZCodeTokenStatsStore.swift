@@ -620,13 +620,19 @@ final class ZCodeTokenStatsStore {
     }
 }
 
-private func zcodeDate(_ value: Any?) -> Date? {
+private let zcodeDateLock = NSLock()
+private let zcodeFractionalDate: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return formatter
+}()
+private let zcodePlainDate = ISO8601DateFormatter()
+
+func zcodeDate(_ value: Any?) -> Date? {
     guard let text = value as? String, !text.isEmpty else { return nil }
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let plain = ISO8601DateFormatter()
-    plain.formatOptions = [.withInternetDateTime]
-    return fractional.date(from: text) ?? plain.date(from: text)
+    zcodeDateLock.lock()
+    defer { zcodeDateLock.unlock() }
+    return zcodeFractionalDate.date(from: text) ?? zcodePlainDate.date(from: text)
 }
 
 private func zcodeDayKey(for date: Date, calendar: Calendar) -> String {

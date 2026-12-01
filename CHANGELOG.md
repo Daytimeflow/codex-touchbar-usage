@@ -2,7 +2,43 @@
 
 All notable changes to Codex Touch Bar Usage are documented here.
 
-## Unreleased
+## [0.5.0] - 2026-12-01
+
+### Added
+
+- **Universal Harness × Subscription Routing** (`SubscriptionRouting.swift`): every harness (Codex, ZCode, DSH, OpenCode, Claude, Antigravity) now detects its active conversation model/provider and dynamically switches Touch Bar quota gauges to the matching shared subscription pool (`codexOfficial`, `antigravityGemini`, `antigravityThirdParty`, `opencodeGo`, `glmCodingPlan`, `commandCodeGOAT`, or `payAsYouGo`), while keeping right-hand usage summaries anchored to the active harness.
+  - **DSH**: watches `cordis.patch.yml` (`agent-default-model`), `requests.jsonl`, and `ledger.json` sessions by newest timestamp; switches seamlessly across Go, Codex, Antigravity, GLM, GOAT, or DeepSeek/API pay-as-you-go balance mode.
+  - **Antigravity**: isolates main-conversation transcripts via `conversation_summaries.db` (excluding background subagents) and automatically switches between `Gem 5h/1周` and `3P 5h/1周` buckets when changing between Gemini and third-party models.
+  - **Claude**: reads a strict non-secret whitelist from `~/.claude/settings.json` (`ANTHROPIC_BASE_URL` host only + `ANTHROPIC_MODEL`/alias mapping) plus `projects/*.jsonl` to route automatically across GLM, OpenCode Go, GOAT, Codex, or pay-as-you-go API mode.
+  - **OpenCode**: prioritizes optional `model.json` over `opencode.db` and merges shared Go quota per-window with fresher DSH `planSamples.go`.
+- Two-line stacked Touch Bar identity badge (`Harness` + accented subscription micro-pill such as `DSH / Go`, `DSH / GPT`, `DSH / API`, `AGY / 3P`, `Claude / GLM`) and live route header in the macOS Menu Bar.
+- Extended `--harnesses-json` diagnostic output with `activeModel`, `subscriptionPool`, and `subscriptionLabel`.
+
+## [0.4.0] - 2026-12-01
+
+### Added
+
+- Multi-harness architecture (`TouchBarPanelModel`, `HarnessConfig`, `HarnessCoordinator`) with automatic foreground switching across 6 agent harnesses:
+  - **Codex** (`ChatGPT.app`, `Codex.app`, `WebCodex Desktop.app`)
+  - **ZCode** (`dev.zcode.app`, preserving GLM / OpenCode Go / CommandCode GOAT / GPT routing)
+  - **DSH / DeepSeek Harness** (`com.deepseek.dsh`, reading `~/.dsh/storages/cost-meter/ledger.json` with mtime+size cache and FSEvents)
+  - **OpenCode** (`ai.opencode.desktop`, read-only SQLite `message`-only aggregation on `opencode.db` + Go usage endpoint)
+  - **Claude / Claude Code** (`com.anthropic.claudefordesktop`, bounded incremental JSONL scanner on `~/.claude/projects/` with `message.id` deduplication)
+  - **Antigravity** (`com.google.antigravity`, read-only Cockpit Tools quota cache via in-memory SHA256 lookup + SQLite fallback and incremental `transcript.jsonl` `PLANNER_RESPONSE` token accounting)
+- Unified 720×30 native AppKit OLED instrument renderer (`TouchBarDesignTokens` + `UnifiedTouchBarView`) with per-harness semantic accent pills, refined 10-segment capsule bars, perforated reset-credit tickets, continuous metric gauges, tap-to-expand 5-column details, and unobtrusive `loading` / `stale` / `error` status indicators.
+- Lightweight native macOS Menu Bar status controller (`MenuBarController`) with active harness summary, Auto-Follow vs. Lock-Harness switcher, manual refresh, Accessibility shortcut, logs folder shortcut, and Quit.
+- Optional `~/.codex/touchbar-usage/config.json` configuration (`enabledHarnesses`, `refreshIntervalSeconds`, `customAppMatchers`) preserving `CODEX_TOUCHBAR_TARGET_APPS` compatibility.
+- Read-only CLI diagnostic flags: `--dsh-once-json`, `--opencode-once-json`, `--claude-once-json`, `--antigravity-once-json`, and `--harnesses-json`.
+
+### Fixed
+
+- Invalidated ephemeral `URLSession` instances in Codex HTTP fallback (`UsageStore.swift`).
+- Pruned inactive historical session entries in `TokenStatsStore` into an integrity-checked archive sidecar to stop `token-stats-cache.json` growth and support offline-append recovery.
+- Cached `DateFormatter` and `ISO8601DateFormatter` instances behind locks instead of reallocating on hot paths.
+- Scoped ZCode GLM key discovery in `v2/provider_config.json` to verified BigModel rules/endpoints only, accepted string/numeric `success` encodings, and switched ZCode remote polling to target the selected provider by default (fetching secondary providers on demand when expanding details).
+- Reduced ZCode focus-switch flicker with a brief transient-AX-nil grace period and marked locked offscreen ZCode panels as stale.
+
+## Unreleased (Baseline archived at `ea00339`)
 
 - Drop expired quota windows removed by the official API so retired Spark entries cannot block current cache writes.
 

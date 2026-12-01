@@ -81,8 +81,9 @@ fi
 cat <<MSG
 Installed CodexTouchBarHelper.
 
-Open Codex and make it frontmost. The native helper only refreshes usage while
-Codex is focused, and hides the Touch Bar view when you switch away.
+The helper automatically follows Codex, ChatGPT, WebCodex, ZCode, DSH, OpenCode,
+and Claude. Use its menu bar status icon to view status, lock a harness, or
+refresh immediately.
 
 Logs:
   ${CACHE_DIR}/helper.out.log

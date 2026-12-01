@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -116,9 +117,9 @@ final class ZCodeGoUsageClient {
         credentialReader = ZCodeCredentialReader(zcodeHome: zcodeHome)
     }
 
-    func fetch() async throws -> ZCodeGoUsage {
+    func fetch(apiKey: String? = nil) async throws -> ZCodeGoUsage {
         try Task.checkCancellation()
-        guard let key = credentialReader.discover().goKey else {
+        guard let key = apiKey ?? credentialReader.discover().goKey else {
             throw ZCodeClientError.missingAPIKey
         }
         let data = try await ZCodeHTTP.get(url: endpoint, apiKey: key)
@@ -126,9 +127,9 @@ final class ZCodeGoUsageClient {
         return try ZCodeGoUsageParser.parse(data)
     }
 
-    func fetchResult() async -> Result<ZCodeGoUsage, ZCodeClientError> {
+    func fetchResult(apiKey: String? = nil) async -> Result<ZCodeGoUsage, ZCodeClientError> {
         do {
-            return .success(try await fetch())
+            return .success(try await fetch(apiKey: apiKey))
         } catch let error as ZCodeClientError {
             return .failure(error)
         } catch is CancellationError {
@@ -147,9 +148,9 @@ final class ZCodeGLMQuotaClient {
         credentialReader = ZCodeCredentialReader(zcodeHome: zcodeHome)
     }
 
-    func fetch() async throws -> ZCodeGLMUsage {
+    func fetch(apiKey: String? = nil) async throws -> ZCodeGLMUsage {
         try Task.checkCancellation()
-        guard let key = credentialReader.discover().glmKey else {
+        guard let key = apiKey ?? credentialReader.discover().glmKey else {
             throw ZCodeClientError.missingAPIKey
         }
         let data = try await ZCodeHTTP.get(url: endpoint, apiKey: key)
@@ -157,9 +158,9 @@ final class ZCodeGLMQuotaClient {
         return try ZCodeGLMQuotaParser.parse(data)
     }
 
-    func fetchResult() async -> Result<ZCodeGLMUsage, ZCodeClientError> {
+    func fetchResult(apiKey: String? = nil) async -> Result<ZCodeGLMUsage, ZCodeClientError> {
         do {
-            return .success(try await fetch())
+            return .success(try await fetch(apiKey: apiKey))
         } catch let error as ZCodeClientError {
             return .failure(error)
         } catch is CancellationError {
@@ -205,7 +206,7 @@ enum ZCodeGLMQuotaParser {
             let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let code = zcodeInteger(root["code"]),
             code == 200,
-            (root["success"] as? Bool) == true,
+            isSuccess(root["success"]),
             let dataObject = root["data"] as? [String: Any],
             let limits = dataObject["limits"] as? [Any]
         else {
@@ -237,20 +238,18 @@ enum ZCodeGLMQuotaParser {
 
         return ZCodeGLMUsage(primary: primary, weekly: weekly)
     }
+
+    private static func isSuccess(_ value: Any?) -> Bool {
+        if let number = value as? NSNumber { return number.doubleValue == 1 }
+        guard let text = value as? String else { return false }
+        return ["true", "1"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
 }
 
 func zcodeInteger(_ value: Any?) -> Int64? {
-    if let value = value as? Int {
-        return Int64(value)
-    }
-    if let value = value as? Int64 {
-        return value
-    }
-    if let value = value as? NSNumber {
-        let doubleValue = value.doubleValue
-        guard doubleValue.isFinite, doubleValue.rounded() == doubleValue else { return nil }
-        guard doubleValue >= Double(Int64.min), doubleValue <= Double(Int64.max) else { return nil }
-        return Int64(doubleValue)
+    if let number = value as? NSNumber {
+        guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return Int64(number.stringValue) ?? Int64(exactly: number.doubleValue)
     }
     if let value = value as? String {
         return Int64(value.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -265,11 +264,7 @@ func zcodeNonNegativeInteger(_ value: Any?) -> Int64? {
 
 func zcodePercent(_ value: Any?) -> Double? {
     let number: Double
-    if let value = value as? Double {
-        number = value
-    } else if let value = value as? Float {
-        number = Double(value)
-    } else if let value = value as? NSNumber {
+    if let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() {
         number = value.doubleValue
     } else if let value = value as? String, let parsed = Double(value) {
         number = parsed
@@ -281,14 +276,7 @@ func zcodePercent(_ value: Any?) -> Double? {
 }
 
 func zcodeISOSeconds(_ value: Any?) -> Int? {
-    guard let text = value as? String, !text.isEmpty else { return nil }
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let plain = ISO8601DateFormatter()
-    plain.formatOptions = [.withInternetDateTime]
-    guard let date = fractional.date(from: text) ?? plain.date(from: text) else { return nil }
-    guard date.timeIntervalSince1970.isFinite else { return nil }
-    return Int(date.timeIntervalSince1970)
+    zcodeDate(value).flatMap { Int(exactly: $0.timeIntervalSince1970.rounded(.towardZero)) }
 }
 
 func zcodeMillisSeconds(_ value: Any?) -> Int? {

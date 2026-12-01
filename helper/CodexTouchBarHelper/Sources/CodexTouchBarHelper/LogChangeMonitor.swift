@@ -7,9 +7,11 @@ final class LogChangeMonitor {
     private var pending: Set<String> = []
     private var rescan = false
     private var delivery: DispatchWorkItem?
+    private let fileExtensions: Set<String>
     private let onChange: ([String], Bool) -> Void
 
-    init(root: URL, onChange: @escaping ([String], Bool) -> Void) {
+    init(root: URL, fileExtensions: Set<String> = ["jsonl"], onChange: @escaping ([String], Bool) -> Void) {
+        self.fileExtensions = fileExtensions
         self.onChange = onChange
         var context = FSEventStreamContext(version: 0,
             info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
@@ -23,8 +25,7 @@ final class LogChangeMonitor {
                 | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagRootChanged)
             for index in 0..<count {
                 if flags[index] & dropped != 0 { rescan = true }
-                let path = String(cString: pointers[index])
-                if path.hasSuffix(".jsonl") { paths.append(path) }
+                paths.append(String(cString: pointers[index]))
             }
             Task { @MainActor in monitor.receive(paths, rescan: rescan) }
         }
@@ -52,7 +53,7 @@ final class LogChangeMonitor {
 
     private func receive(_ paths: [String], rescan: Bool) {
         guard stream != nil else { return }
-        pending.formUnion(paths)
+        pending.formUnion(paths.filter { fileExtensions.contains(($0 as NSString).pathExtension) })
         self.rescan = self.rescan || rescan
         if pending.count > 128 { pending.removeAll(); self.rescan = true }
         guard delivery == nil, !pending.isEmpty || self.rescan else { return }

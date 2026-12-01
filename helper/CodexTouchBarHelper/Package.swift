@@ -12,7 +12,7 @@ let package = Package(
         .executable(name: "CodexTouchBarHelper", targets: ["CodexTouchBarHelper"])
     ],
     targets: [
-        .target(name: "CodexTouchBarCore"),
+        .target(name: "CodexTouchBarCore", linkerSettings: [.linkedLibrary("sqlite3")]),
         .executableTarget(
             name: "CodexTouchBarHelper",
             dependencies: ["CodexTouchBarCore"]

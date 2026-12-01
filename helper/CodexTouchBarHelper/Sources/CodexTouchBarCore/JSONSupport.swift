@@ -63,17 +63,7 @@ func stringValue(_ value: Any?) -> String? {
 
 func timestampValue(_ value: Any?) -> Int? {
     if let timestamp = intValue(value) { return timestamp }
-    guard let text = stringValue(value) else { return nil }
-
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = fractional.date(from: text) {
-        return Int(date.timeIntervalSince1970)
-    }
-
-    let plain = ISO8601DateFormatter()
-    plain.formatOptions = [.withInternetDateTime]
-    return plain.date(from: text).map { Int($0.timeIntervalSince1970) }
+    return zcodeISOSeconds(value)
 }
 
 func intAtPath(_ object: JSONObject, _ path: String...) -> Int? {
@@ -96,23 +86,15 @@ func dayKey(for date: Date, calendar: Calendar = .current) -> String {
 }
 
 func parseEventDate(_ timestamp: Any?, fallbackModificationDate: Date) -> Date {
-    guard let timestamp = timestamp as? String, !timestamp.isEmpty else {
-        return fallbackModificationDate
-    }
-
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = fractional.date(from: timestamp) {
-        return date
-    }
-
-    let plain = ISO8601DateFormatter()
-    plain.formatOptions = [.withInternetDateTime]
-    return plain.date(from: timestamp) ?? fallbackModificationDate
+    zcodeDate(timestamp) ?? fallbackModificationDate
 }
 
 func modificationDate(for url: URL) -> Date {
     guard let metadata = fileMetadata(for: url) else { return .distantPast }
+    return modificationDate(from: metadata)
+}
+
+func modificationDate(from metadata: stat) -> Date {
     let seconds = TimeInterval(metadata.st_mtimespec.tv_sec)
     let nanoseconds = TimeInterval(metadata.st_mtimespec.tv_nsec) / 1_000_000_000
     return Date(timeIntervalSince1970: seconds + nanoseconds)
@@ -123,7 +105,7 @@ func fileSize(for url: URL) -> UInt64 {
     return UInt64(metadata.st_size)
 }
 
-private func fileMetadata(for url: URL) -> stat? {
+func fileMetadata(for url: URL) -> stat? {
     var metadata = stat()
     let result: Int32 = url.withUnsafeFileSystemRepresentation { path in
         guard let path else { return Int32(-1) }
@@ -177,4 +159,9 @@ func reverseLines(at url: URL, chunkSize: Int = 16_384, stopWhen handler: (Strin
     if !pending.isEmpty {
         _ = handler(String(decoding: pending, as: UTF8.self))
     }
+}
+
+func addingCounts(_ lhs: Int, _ rhs: Int) -> Int {
+    let (sum, overflow) = lhs.addingReportingOverflow(rhs)
+    return overflow ? Int.max : sum
 }

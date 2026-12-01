@@ -1,49 +1,31 @@
 import Foundation
 
 public actor ZCodeUsageStore {
-    private struct BackoffState {
-        var failures = 0
-        var nextAttemptAt: Date?
-
-        func canAttempt(at date: Date, force: Bool) -> Bool {
-            force || nextAttemptAt == nil || date >= nextAttemptAt!
-        }
-
-        mutating func recordFailure(at date: Date) {
-            failures = min(failures + 1, 3)
-            let delays: [TimeInterval] = [60, 120, 300]
-            nextAttemptAt = date.addingTimeInterval(delays[max(0, failures - 1)])
-        }
-
-        mutating func recordSuccess() {
-            failures = 0
-            nextAttemptAt = nil
-        }
-    }
-
     private enum RemoteOutcome {
         case go(Result<ZCodeGoUsage, ZCodeClientError>)
         case glm(Result<ZCodeGLMUsage, ZCodeClientError>)
         case commandCode(Result<ZCodeCommandCodeUsage, ZCodeClientError>)
     }
 
-    private let zcodeHome: URL
+    private let credentialReader: ZCodeCredentialReader
     private let cacheFile: URL
     private let statsStore: ZCodeTokenStatsStore
     private let goClient: ZCodeGoUsageClient
     private let glmClient: ZCodeGLMQuotaClient
     private let commandCodeClient: ZCodeCommandCodeClient
     private var snapshot: ZCodeUsageSnapshot
+    private var remoteInFlight = false
     private var selectedProvider: ZCodeProvider?
-    private var goBackoff = BackoffState()
-    private var glmBackoff = BackoffState()
-    private var commandCodeBackoff = BackoffState()
+    private var goBackoff = QuotaBackoff()
+    private var glmBackoff = QuotaBackoff()
+    private var commandCodeBackoff = QuotaBackoff()
 
     public init(
         zcodeHome: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".zcode"),
-        cacheDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/touchbar-usage")
+        cacheDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/touchbar-usage"),
+        fallbackAuthURL: URL? = nil
     ) {
-        self.zcodeHome = zcodeHome
+        self.credentialReader = ZCodeCredentialReader(zcodeHome: zcodeHome, fallbackAuthURL: fallbackAuthURL)
         self.cacheFile = cacheDirectory.appendingPathComponent("zcode-usage-cache.json")
         self.statsStore = ZCodeTokenStatsStore(
             zcodeHome: zcodeHome,
@@ -95,35 +77,60 @@ public actor ZCodeUsageStore {
     public func invalidateLocalDiscovery() { statsStore.invalidateDiscovery() }
     public func flushLocalStats() { statsStore.flush() }
 
-    public func refreshRemote(force: Bool = false) async -> ZCodeUsageSnapshot {
-        guard !Task.isCancelled else { return snapshot }
+    public func refreshRemote(force: Bool = false, includeAllProviders: Bool = false) async -> ZCodeUsageSnapshot {
+        guard !Task.isCancelled, !remoteInFlight else { return snapshot }
         let now = Date()
-        let shouldFetchGo = goBackoff.canAttempt(at: now, force: force)
-        let shouldFetchGLM = glmBackoff.canAttempt(at: now, force: force)
-        let hasCommandCode = ZCodeCredentialReader(zcodeHome: zcodeHome).discover().commandCodeKey != nil
-        let shouldFetchCommandCode = hasCommandCode && commandCodeBackoff.canAttempt(at: now, force: force)
-        if !hasCommandCode {
+        let credentials = credentialReader.discover()
+        let all = includeAllProviders || selectedProvider == nil || selectedProvider == .unknown
+        let shouldFetchGo = (all || selectedProvider == .go) && credentials.goKey != nil
+            && goBackoff.canAttempt(at: now, force: force)
+        let shouldFetchGLM = (all || selectedProvider == .glm) && credentials.glmKey != nil
+            && glmBackoff.canAttempt(at: now, force: force)
+        let shouldFetchCommandCode = (all || selectedProvider == .commandCode) && credentials.commandCodeKey != nil
+            && commandCodeBackoff.canAttempt(at: now, force: force)
+        let previous = snapshot
+        if all || selectedProvider == .go, credentials.goKey == nil {
+            goBackoff.recordSuccess()
+            snapshot.goRolling = nil
+            snapshot.goWeekly = nil
+            snapshot.goMonthly = nil
+            snapshot.errors["go"] = selectedProvider == .go ? ZCodeClientError.missingAPIKey.safeDescription : nil
+        }
+        if all || selectedProvider == .glm, credentials.glmKey == nil {
+            glmBackoff.recordSuccess()
+            snapshot.glmPrimary = nil
+            snapshot.glmWeekly = nil
+            snapshot.errors["glm"] = selectedProvider == .glm ? ZCodeClientError.missingAPIKey.safeDescription : nil
+        }
+        if all || selectedProvider == .commandCode, credentials.commandCodeKey == nil {
             snapshot.commandCodeRolling = nil
             snapshot.commandCodeWeekly = nil
             snapshot.commandCodeMonthly = nil
+            snapshot.errors["commandCode"] = selectedProvider == .commandCode
+                ? ZCodeClientError.missingAPIKey.safeDescription : nil
         }
-        guard shouldFetchGo || shouldFetchGLM || shouldFetchCommandCode else { return snapshot }
+        guard shouldFetchGo || shouldFetchGLM || shouldFetchCommandCode else {
+            if snapshot != previous { persistSnapshot() }
+            return snapshot
+        }
+        remoteInFlight = true
+        defer { remoteInFlight = false }
 
         let goClient = self.goClient
         let glmClient = self.glmClient
         let commandCodeClient = self.commandCodeClient
         let outcomes = await withTaskGroup(of: RemoteOutcome.self, returning: [RemoteOutcome].self) { group in
             if shouldFetchCommandCode {
-                group.addTask { .commandCode(await commandCodeClient.fetchResult()) }
+                group.addTask { .commandCode(await commandCodeClient.fetchResult(apiKey: credentials.commandCodeKey)) }
             }
             if shouldFetchGo {
                 group.addTask {
-                    .go(await goClient.fetchResult())
+                    .go(await goClient.fetchResult(apiKey: credentials.goKey))
                 }
             }
             if shouldFetchGLM {
                 group.addTask {
-                    .glm(await glmClient.fetchResult())
+                    .glm(await glmClient.fetchResult(apiKey: credentials.glmKey))
                 }
             }
 
@@ -213,5 +220,25 @@ public actor ZCodeUsageStore {
             return .placeholder
         }
         return snapshot
+    }
+}
+
+struct QuotaBackoff {
+    var failures = 0
+    var nextAttemptAt: Date?
+
+    func canAttempt(at date: Date, force: Bool) -> Bool {
+        force || nextAttemptAt.map { date >= $0 } ?? true
+    }
+
+    mutating func recordFailure(at date: Date) {
+        failures = min(failures + 1, 3)
+        let delays: [TimeInterval] = [60, 120, 300]
+        nextAttemptAt = date.addingTimeInterval(delays[failures - 1])
+    }
+
+    mutating func recordSuccess() {
+        failures = 0
+        nextAttemptAt = nil
     }
 }
