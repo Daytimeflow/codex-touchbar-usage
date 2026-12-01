@@ -127,7 +127,7 @@ public enum SubscriptionRouter {
         if host == "api.commandcode.ai" || provider.contains("commandcode") || provider == "goat" {
             return route(.commandCodeGOAT, .goatViolet, "GOAT", "CommandCode GOAT")
         }
-        if !apiHost && ["codex", "openai", "chatgpt", "dshcodexsubscription"].contains(provider) {
+        if !apiHost && ["codex", "openai", "openaicodex", "chatgpt", "dshcodexsubscription"].contains(provider) {
             return route(.codexOfficial, .gptEmerald, "GPT", "Codex 官方")
         }
         if provider.contains("antigravity") {

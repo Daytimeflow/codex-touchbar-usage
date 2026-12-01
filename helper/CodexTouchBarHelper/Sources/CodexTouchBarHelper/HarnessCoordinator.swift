@@ -275,8 +275,10 @@ final class HarnessCoordinator {
         }
 
         guard requested != target else {
-            if requested == .zcode { render() }
-            else { updateMenuBar() }
+            if requested == .zcode {
+                render()
+                if remotePool != SubscriptionRouter.resolve(activeSignal).pool { refreshRemote() }
+            } else { updateMenuBar() }
             return
         }
         stopRefresh()
@@ -545,7 +547,23 @@ final class HarnessCoordinator {
         case .none: return
         }
 
+        if SubscriptionRouter.resolve(activeSignal).pool == .codexOfficial,
+           lastOfficialSnapshot == nil, requested != .codex {
+            let cached = await codexLoader.cached()
+            guard isCurrent(expected) else { return }
+            acceptCachedCodex(cached)
+        }
         render()
+        let resolvedPool = SubscriptionRouter.resolve(activeSignal).pool
+        if target != .antigravity, resolvedPool != remotePool {
+            if resolvedPool == .unknown || resolvedPool == .payAsYouGo {
+                switchRemotePool(to: resolvedPool)
+            } else {
+                // A model switch can revisit a pool before its polling interval elapses.
+                remoteAttempts[resolvedPool] = nil
+                refreshRemote()
+            }
+        }
         continuation?.cancel()
         if hasMore {
             let work = DispatchWorkItem { [weak self] in
@@ -570,15 +588,18 @@ final class HarnessCoordinator {
         }
     }
 
+    private func switchRemotePool(to pool: SubscriptionPool) {
+        guard remotePool != pool else { return }
+        remoteTask?.cancel()
+        pendingRemote = nil
+        remotePool = pool
+        configureResetTimer()
+    }
+
     private func refreshRemote(_ request: RemoteRequest = RemoteRequest()) {
         guard isRefreshing else { return }
         let pool = SubscriptionRouter.resolve(activeSignal).pool
-        if remotePool != pool {
-            remoteTask?.cancel()
-            pendingRemote = nil
-            remotePool = pool
-            configureResetTimer()
-        }
+        switchRemotePool(to: pool)
         guard pool != .unknown && pool != .payAsYouGo,
               target != .antigravity else { return }
         var pending = pendingRemote ?? RemoteRequest()
@@ -820,7 +841,6 @@ final class HarnessCoordinator {
         if present { touchBarController.show(model: model, target: target) }
         else { touchBarController.update(model: model) }
         updateMenuBar()
-        if isRefreshing, remotePool != next.route.pool { refreshRemote() }
     }
 
     private func updateMenuBar() {

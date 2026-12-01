@@ -242,8 +242,10 @@ public actor DSHUsageStore {
               let data = try? handle.read(upToCount: 16_384) else { return nil }
         let lines = data.split(separator: 10, omittingEmptySubsequences: false).dropFirst(start > 0 ? 1 : 0)
         for line in lines.reversed() {
-            guard let request = try? JSONSerialization.jsonObject(with: Data(line)) as? JSONObject,
-                  let at = zcodeNonNegativeInteger(request["at"]),
+            guard let request = try? JSONSerialization.jsonObject(with: Data(line)) as? JSONObject else { continue }
+            if let purpose = stringValue(request["purpose"])?.lowercased(),
+               !["chat", "agent", "conversation", "main"].contains(purpose) { continue }
+            guard let at = zcodeNonNegativeInteger(request["at"]),
                   let signal = Self.signal(stringValue(request["provider"]), stringValue(request["model"]),
                                            source: "requests-jsonl", at: Int(at / 1_000)) else { continue }
             return signal
@@ -257,7 +259,7 @@ public actor DSHUsageStore {
                   zcodeNonNegativeInteger(session["at"]).map { ($0, session) }
               }).max(by: { $0.0 < $1.0 }),
               let models = session.1["byProviderModel"] as? JSONObject,
-              let key = models.keys.sorted().max(by: { activity(models[$0]) < activity(models[$1]) }),
+              let key = models.keys.sorted().max(by: { sessionActivity(models[$0]) < sessionActivity(models[$1]) }),
               let separator = key.firstIndex(of: ":") else { return nil }
         return signal(String(key[..<separator]), String(key[key.index(after: separator)...]),
                       source: "ledger-session", at: Int(session.0 / 1_000))
@@ -295,6 +297,11 @@ public actor DSHUsageStore {
     private static func activity(_ value: Any?) -> Int {
         if let entry = value as? JSONObject { return max(count(entry["calls"]), tokens(entry)) }
         return count(value)
+    }
+
+    private static func sessionActivity(_ value: Any?) -> (tokens: Int, calls: Int) {
+        if let entry = value as? JSONObject { return (tokens(entry), count(entry["calls"])) }
+        return (0, count(value))
     }
 
     private static func count(_ value: Any?) -> Int { Int(zcodeNonNegativeInteger(value) ?? 0) }

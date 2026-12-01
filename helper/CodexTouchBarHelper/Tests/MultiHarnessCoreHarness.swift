@@ -825,6 +825,7 @@ struct MultiHarnessCoreHarness {
             ("goat", nil, nil, .commandCodeGOAT, "GOAT"),
             (nil, nil, "api.commandcode.ai", .commandCodeGOAT, "GOAT"),
             ("dsh-codex-subscription", "glm-model", nil, .codexOfficial, "GPT"),
+            ("openai-codex", "o3", nil, .codexOfficial, "GPT"),
             ("openai", nil, nil, .codexOfficial, "GPT"),
             ("chatgpt", nil, nil, .codexOfficial, "GPT"),
             ("custom", "chatgpt-model", nil, .codexOfficial, "GPT"),
@@ -1001,9 +1002,26 @@ struct MultiHarnessCoreHarness {
         let request = try line(["at": (now - 15) * 1_000, "provider": "dsh-codex-subscription", "model": "gpt-fixture"])
         try (Data(repeating: 32, count: 32_768) + Data([10]) + request + Data("invalid\n\n".utf8)).write(to: requests)
         await expect(.codexOfficial, source: "requests-jsonl")
+
+        try Data("agent-default-model:\n  provider: openai-codex\n  model: gpt-6.2-sol\n".utf8).write(to: patch)
+        try setModified(patch, seconds: now - 20)
+        var backgroundRequests = Data()
+        for (offset, purpose) in ["composer-prediction", "session-title", "compaction"].enumerated() {
+            backgroundRequests += try line(["at": (now + offset) * 1_000, "purpose": purpose,
+                                            "provider": "opencode-go-direct", "model": "deepseek-v4.1-flash"])
+        }
+        try backgroundRequests.write(to: requests)
+        await expect(.codexOfficial, source: "cordis-patch")
+        let conversation = try line(["at": (now - 15) * 1_000, "purpose": "CHAT",
+                                     "provider": "openai-codex", "model": "gpt-6-luna"])
+        try (conversation + backgroundRequests).write(to: requests)
+        await expect(.codexOfficial, source: "requests-jsonl")
+
         let sessions: [JSONObject] = [
             ["at": (now - 10) * 1_000, "byProviderModel": [
-                "antigravity:gemini-fixture": ["calls": 3], "deepseek:deepseek-other": ["calls": 1]
+                "openai-codex:gpt-6.2-sol": ["input": 100, "calls": 3],
+                "opencode-go-direct:deepseek-v4.1-flash": ["input": 5, "calls": 200],
+                "deepseek:deepseek-other": ["input": 100, "calls": 1]
             ]],
             ["at": (now - 30) * 1_000, "byProviderModel": ["go:go-old": ["calls": 10]]]
         ]
@@ -1012,8 +1030,9 @@ struct MultiHarnessCoreHarness {
                    "planSamples": ["go": ["weekly": ["t": now * 1_000, "p": 30, "r": reset]],
                                    "commandcode": ["fiveHour": ["t": (now + 1) * 1_000, "p": 20, "r": reset]]]],
                   to: ledger)
-        await expect(.antigravityGemini, source: "ledger-session")
+        await expect(.codexOfficial, source: "ledger-session")
         let samples = await store.refreshLocal()
+        precondition(samples.activeSignal?.modelID == "gpt-6.2-sol")
         precondition(samples.goSampledAt == now && samples.commandCodeSampledAt == now + 1)
         precondition(samples.goWeekly?.usedPercent == 30 && samples.commandCodeRolling?.usedPercent == 20)
         try Data("agent-default-model:\n  provider: deepseek\n  model: deepseek-v4\n".utf8).write(to: patch)
