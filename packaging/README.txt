@@ -39,4 +39,4 @@ Privacy & Security > Open Anyway. After upgrading, re-enable Accessibility
 permission for CodexTouchBarHelper.app if you use ZCode live model following.
 
 Project:
-  https://github.com/Daytimeflow/codex-touchbar-usage
+  https://github.com/Daytimeflow/AgentBar
