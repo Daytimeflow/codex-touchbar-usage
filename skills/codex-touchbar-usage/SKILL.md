@@ -12,7 +12,8 @@ test, modify, or troubleshoot the `codex-touchbar-usage` local plugin.
 
 - This checkout also supports ZCode (`dev.zcode.app`) through independent ZCode stores and a separate view. See `../../docs/zcode-usage.md`.
 - ZCode uses official Go/GLM usage endpoints and incremental local rollout totals, with keys read from ZCode configuration without logging them. Its rolling quotas do not use Codex stabilization.
-- Use `--zcode-once-json` (optionally `--no-remote`) to diagnose ZCode. Its provider label means the most recently logged request, not the currently selected conversation.
+- The foreground ZCode panel follows the visible model picker through read-only macOS Accessibility access, not the newest log. Grant the helper Accessibility permission; unavailable selection must stay unknown. GPT uses the local Codex login's official quota, not Sub2API or its routed account.
+- Use `--zcode-once-json` (optionally `--no-remote`) to diagnose local ZCode data. This CLI does not observe the UI; its provider label still describes the newest logged request.
 
 - The plugin installs a lightweight native macOS helper app at `~/Applications/CodexTouchBarHelper.app`.
 - The helper uses an AppKit `NSTouchBar` system modal view and only presents it while Codex is frontmost.

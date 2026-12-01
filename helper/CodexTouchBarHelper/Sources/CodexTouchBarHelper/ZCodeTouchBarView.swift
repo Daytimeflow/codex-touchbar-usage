@@ -52,18 +52,33 @@ final class ZCodeTouchBarView: NSView {
         dirtyRect.fill()
         if showsDetails { drawDetails(); return }
         let isGo = lastKnownProvider == .go
+        let isCommandCode = lastKnownProvider == .commandCode
         let isUnknown = snapshot.provider == .unknown
-        let primary = isGo ? snapshot.goRolling : snapshot.glmPrimary
-        let secondary = isGo ? snapshot.goMonthly : snapshot.glmWeekly
-        text(isUnknown ? "ZCode" : (isGo ? "Go" : "GLM"),
+        let primary = isUnknown ? nil : (isCommandCode ? snapshot.commandCodeRolling : (isGo ? snapshot.goRolling : snapshot.glmPrimary))
+        let secondary = isUnknown ? nil : (isCommandCode ? snapshot.commandCodeMonthly : (isGo ? snapshot.goMonthly : snapshot.glmWeekly))
+        text(isUnknown ? "ZCode" : (isCommandCode ? "GOAT" : (isGo ? "Go" : "GLM")),
              x: 8, y: 7, width: 64, font: titleFont)
         text("5小时", x: 75, y: 0, width: 43, font: labelFont)
-        text(isGo ? "1月" : "1周", x: 75, y: 15, width: 43, font: labelFont)
+        text(isGo || isCommandCode ? "1月" : "1周", x: 75, y: 15, width: 43, font: labelFont)
         drawQuota(primary, y: 0)
         drawQuota(secondary, y: 15)
-        text("今日 " + token(snapshot.todayTokens), x: 552, y: 0, width: 150, font: tokenFont)
-        let other = isGo ? "Go 周 " + balance(snapshot.goWeekly) : "Go 5h " + balance(snapshot.goRolling)
-        text(other, x: 552, y: 15, width: 150, font: tokenFont, color: muted)
+        let rows = summaryRows
+        text(rows.today, x: 552, y: 0, width: 150, font: tokenFont)
+        text(rows.second, x: 552, y: 15, width: 150,
+             font: snapshot.provider == .go || snapshot.provider == .commandCode ? dateFont : tokenFont)
+    }
+
+    var summaryRows: (today: String, second: String) {
+        let second: String
+        switch snapshot.provider {
+        case .go:
+            second = "周余 " + UsageFormatting.balanceLabel(usedPercent: snapshot.goWeekly?.usedPercent)
+        case .commandCode:
+            second = "周余 " + UsageFormatting.balanceLabel(usedPercent: snapshot.commandCodeWeekly?.usedPercent)
+        case .glm, .unknown:
+            second = "累计 " + token(snapshot.cumulativeTokens)
+        }
+        return ("今日 " + token(snapshot.todayTokens), second)
     }
 
     private func drawQuota(_ quota: ZCodeQuota?, y: CGFloat) {
@@ -73,7 +88,10 @@ final class ZCodeTouchBarView: NSView {
     }
 
     private func drawDetails() {
-        let windows: [(String, ZCodeQuota?)] = [
+        let windows: [(String, ZCodeQuota?)] = lastKnownProvider == .commandCode ? [
+            ("GOAT 5h", snapshot.commandCodeRolling), ("GOAT 周", snapshot.commandCodeWeekly),
+            ("GOAT 月", snapshot.commandCodeMonthly)
+        ] : [
             ("Go 5h", snapshot.goRolling), ("Go 周", snapshot.goWeekly),
             ("Go 月", snapshot.goMonthly), ("GLM 5h", snapshot.glmPrimary),
             ("GLM 周", snapshot.glmWeekly)

@@ -21,14 +21,19 @@ final class CodexAppServerClient {
         process.standardError = FileHandle.nullDevice
 
         let stateQueue = DispatchQueue(label: "codex.touchbar.app-server.responses")
-        let completed = DispatchSemaphore(value: 0)
+        let initializeCompleted = DispatchSemaphore(value: 0)
+        let usageCompleted = DispatchSemaphore(value: 0)
         var pending = Data()
+        var initializeResult: JSONObject?
+        var initializeFailed = false
+        var receivedInitializeResponse = false
         var rateLimitsResult: JSONObject?
         var rateLimitsError: String?
         var tokenUsageResult: JSONObject?
         var receivedRateLimitsResponse = false
         var receivedTokenUsageResponse = false
-        var didSignal = false
+        var didSignalInitialize = false
+        var didSignalUsage = false
 
         output.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
@@ -44,7 +49,15 @@ final class CodexAppServerClient {
                     else {
                         continue
                     }
-                    if id == 2 {
+                    if id == 0 {
+                        receivedInitializeResponse = true
+                        initializeResult = message["result"] as? JSONObject
+                        initializeFailed = message["error"] is JSONObject
+                        if !didSignalInitialize {
+                            didSignalInitialize = true
+                            initializeCompleted.signal()
+                        }
+                    } else if id == 2 {
                         receivedRateLimitsResponse = true
                         rateLimitsResult = message["result"] as? JSONObject
                         if let error = message["error"] as? JSONObject {
@@ -54,29 +67,48 @@ final class CodexAppServerClient {
                         receivedTokenUsageResponse = true
                         tokenUsageResult = message["result"] as? JSONObject
                     }
-                    if receivedRateLimitsResponse, receivedTokenUsageResponse, !didSignal {
-                        didSignal = true
-                        completed.signal()
+                    if receivedRateLimitsResponse, receivedTokenUsageResponse, !didSignalUsage {
+                        didSignalUsage = true
+                        usageCompleted.signal()
                     }
                 }
             }
         }
 
+        let startedAt = ProcessInfo.processInfo.systemUptime
         try process.run()
-        for message in Self.requestMessages() {
+        defer {
+            output.fileHandleForReading.readabilityHandler = nil
+            try? input.fileHandleForWriting.close()
+            if process.isRunning { process.terminate() }
+        }
+
+        let messages = Self.requestMessages()
+        for message in messages.prefix(1) {
             var data = try JSONSerialization.data(withJSONObject: message)
             data.append(10)
             try input.fileHandleForWriting.write(contentsOf: data)
         }
 
-        let waitResult = completed.wait(timeout: .now() + timeout)
-        output.fileHandleForReading.readabilityHandler = nil
-        try? input.fileHandleForWriting.close()
-        if process.isRunning {
-            process.terminate()
+        let initializeTimeout = max(0, timeout - (ProcessInfo.processInfo.systemUptime - startedAt))
+        guard initializeCompleted.wait(timeout: .now() + initializeTimeout) == .success else {
+            throw UsageError.noUsableUsage("Codex app-server initialize request timed out")
+        }
+        let initialization = stateQueue.sync {
+            (receivedInitializeResponse, initializeResult, initializeFailed)
+        }
+        guard initialization.0, initialization.1 != nil, !initialization.2 else {
+            throw UsageError.noUsableUsage("Codex app-server initialize request failed")
         }
 
-        guard waitResult == .success else {
+        for message in messages.dropFirst() {
+            var data = try JSONSerialization.data(withJSONObject: message)
+            data.append(10)
+            try input.fileHandleForWriting.write(contentsOf: data)
+        }
+
+        let remainingTimeout = max(0, timeout - (ProcessInfo.processInfo.systemUptime - startedAt))
+        guard usageCompleted.wait(timeout: .now() + remainingTimeout) == .success else {
             throw UsageError.noUsableUsage("Codex app-server usage request timed out")
         }
         let responses = stateQueue.sync { (rateLimitsResult, rateLimitsError, tokenUsageResult) }
@@ -196,22 +228,43 @@ final class CodexAppServerClient {
     }
 
     private static func findCodexExecutable() -> URL? {
-        var candidates: [String] = []
-        if let configured = ProcessInfo.processInfo.environment["CODEX_TOUCHBAR_CODEX_BINARY"], !configured.isEmpty {
-            candidates.append(NSString(string: configured).expandingTildeInPath)
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        candidates.append(contentsOf: [
-            "/Applications/ChatGPT.app/Contents/Resources/codex",
-            "/Applications/Codex.app/Contents/Resources/codex",
-            "\(home)/Applications/ChatGPT.app/Contents/Resources/codex",
-            "\(home)/Applications/Codex.app/Contents/Resources/codex"
-        ])
-        if let path = ProcessInfo.processInfo.environment["PATH"] {
-            candidates.append(contentsOf: path.split(separator: ":").map { "\($0)/codex" })
-        }
+        let candidates = codexExecutableCandidates(
+            environment: ProcessInfo.processInfo.environment,
+            homeDirectory: FileManager.default.homeDirectoryForCurrentUser.path
+        )
         return candidates.first {
             FileManager.default.isExecutableFile(atPath: $0)
         }.map(URL.init(fileURLWithPath:))
+    }
+
+    static func codexExecutableCandidates(environment: [String: String], homeDirectory: String) -> [String] {
+        var candidates: [String] = []
+        if let configured = environment["CODEX_TOUCHBAR_CODEX_BINARY"], !configured.isEmpty {
+            candidates.append(NSString(string: configured).expandingTildeInPath)
+        }
+
+        let legacyPaths = [
+            "/Applications/ChatGPT.app/Contents/Resources/codex",
+            "/Applications/Codex.app/Contents/Resources/codex",
+            "\(homeDirectory)/Applications/ChatGPT.app/Contents/Resources/codex",
+            "\(homeDirectory)/Applications/Codex.app/Contents/Resources/codex"
+        ]
+        candidates.append(contentsOf: legacyPaths)
+
+        for appPath in [
+            "/Applications/ChatGPT.app",
+            "/Applications/Codex.app",
+            "\(homeDirectory)/Applications/ChatGPT.app",
+            "\(homeDirectory)/Applications/Codex.app"
+        ] {
+            let resources = "\(appPath)/Contents/Resources/codex-cli"
+            candidates.append("\(resources)/CodexCLI.app/Contents/MacOS/codex")
+            candidates.append("\(resources)/bin/codex")
+        }
+
+        if let path = environment["PATH"] {
+            candidates.append(contentsOf: path.split(separator: ":").map { "\($0)/codex" })
+        }
+        return candidates
     }
 }

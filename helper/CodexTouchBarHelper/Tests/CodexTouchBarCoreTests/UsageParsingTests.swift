@@ -107,14 +107,14 @@ final class UsageParsingTests: XCTestCase {
         XCTAssertEqual(UsageFormatting.balanceLabel(usedPercent: snapshot.secondary?.usedPercent), "38%")
     }
 
-    func testAllZeroUsageIsTreatedAsSuspicious() {
+    func testActiveZeroUsageIsAcceptedAfterReset() {
         let store = UsageStore()
         let raw: JSONObject = [
             "rate_limits": [
                 "primary": [
                     "used_percent": 0,
                     "window_minutes": 300,
-                    "resets_at": 1_800_000_000
+                    "resets_at": Int(Date().timeIntervalSince1970) + 18_000
                 ],
                 "secondary": [
                     "used_percent": 0,
@@ -126,7 +126,10 @@ final class UsageParsingTests: XCTestCase {
 
         let snapshot = store.normalizeUsage(raw, source: "test")
 
-        XCTAssertTrue(store.isAllZeroUsage(snapshot))
+        XCTAssertFalse(store.isUninitializedZeroUsage(snapshot))
+        var placeholder = snapshot
+        placeholder.primary?.resetsAt = nil
+        XCTAssertTrue(store.isUninitializedZeroUsage(placeholder))
     }
 
     func testLocalTokenMergePreservesOfficialAccountTotalsAndRemoteQuotaWindows() {
@@ -213,6 +216,45 @@ final class UsageParsingTests: XCTestCase {
         XCTAssertEqual(snapshot.cumulativeTokens, 8_539_541_009)
         XCTAssertEqual(snapshot.tokenUsageSource, "account")
         XCTAssertEqual(snapshot.source, "app-server")
+    }
+
+    func testCodexExecutableCandidatesPreserveOverrideLegacyAndPathPrecedence() {
+        let candidates = CodexAppServerClient.codexExecutableCandidates(
+            environment: [
+                "CODEX_TOUCHBAR_CODEX_BINARY": "/opt/codex/custom-codex",
+                "PATH": "/opt/bin:/usr/local/bin"
+            ],
+            homeDirectory: "/Users/tester"
+        )
+
+        XCTAssertEqual(candidates, [
+            "/opt/codex/custom-codex",
+            "/Applications/ChatGPT.app/Contents/Resources/codex",
+            "/Applications/Codex.app/Contents/Resources/codex",
+            "/Users/tester/Applications/ChatGPT.app/Contents/Resources/codex",
+            "/Users/tester/Applications/Codex.app/Contents/Resources/codex",
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+            "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex",
+            "/Users/tester/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "/Users/tester/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+            "/Users/tester/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "/Users/tester/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex",
+            "/opt/bin/codex",
+            "/usr/local/bin/codex"
+        ])
+    }
+
+    func testAppServerRequestsOnlyUsageReadsAndNoAccountRefresh() {
+        let methods = CodexAppServerClient.requestMessages().compactMap { stringValue($0["method"]) }
+
+        XCTAssertEqual(methods, [
+            "initialize",
+            "initialized",
+            "account/rateLimits/read",
+            "account/usage/read"
+        ])
     }
 
     func testAppServerUsageOmitsAccountTotalsWhenProfileSummaryIsUnavailable() throws {
@@ -463,6 +505,21 @@ final class UsageParsingTests: XCTestCase {
             fetchedAt: 1_000,
             resetCreditsAvailable: resetCredits
         )
+    }
+
+    func testExpiredRemovedWindowDoesNotBlockOfficialCacheReplacement() {
+        var cached = UsageSnapshot.placeholder
+        cached.primary = LimitWindow(name: "codex", usedPercent: 7, windowMinutes: 10080, resetsAt: 1_000)
+        cached.secondary = LimitWindow(name: "retired-spark", usedPercent: 0, windowMinutes: 300, resetsAt: 900)
+        var incoming = cached
+        incoming.primary?.usedPercent = 10
+        incoming.primary?.resetsAt = 3_000
+        incoming.secondary = nil
+        let stabilized = cached.stabilizingQuota(from: incoming, now: 2_000)
+        XCTAssertEqual(stabilized.primary, incoming.primary)
+        XCTAssertNil(stabilized.secondary)
+        cached.secondary?.resetsAt = 2_500
+        XCTAssertEqual(cached.stabilizingQuota(from: incoming, now: 2_000).secondary, cached.secondary)
     }
 
     func testRemoteQuotaStabilizationRejectsRegressionWithinActiveWindow() {

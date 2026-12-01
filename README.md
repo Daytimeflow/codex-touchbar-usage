@@ -49,7 +49,7 @@
 
 ## 为什么是它
 
-源码新增 **ZCode 扩展**：聚焦 ZCode 时显示 GLM / OpenCode Go 余额与今日 token，点按查看完整额度和累计统计；Codex 原面板保持不变。此前发布的安装包尚不含此扩展，使用当前源码安装。数据口径和使用方式见 [ZCode 说明](docs/zcode-usage.md)。
+当前源码包含 **ZCode 扩展**：额度跟随当前会话的模型选择，无需先发送消息。GLM / OpenCode Go / CommandCode GOAT 显示各自余额；GPT 会话直接显示本机 Codex 登录账号的官方额度、重置卡和账户 token，不查询 Sub2API。GPT 额度不代表代理实际路由账号。Go / GOAT 右侧保留今日 token 与周余量，GLM 保留今日和累计 token。跟随模型需要授予 helper macOS「辅助功能」权限，仅只读模型按钮，不记录聊天内容。已发布安装包尚不含此扩展，使用当前源码安装。数据口径见 [ZCode 说明](docs/zcode-usage.md)。
 
 | 设计重点 | Codex Touch Bar Usage |
 | --- | --- |

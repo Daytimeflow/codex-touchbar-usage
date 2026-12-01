@@ -24,6 +24,7 @@ public actor ZCodeUsageStore {
     private enum RemoteOutcome {
         case go(Result<ZCodeGoUsage, ZCodeClientError>)
         case glm(Result<ZCodeGLMUsage, ZCodeClientError>)
+        case commandCode(Result<ZCodeCommandCodeUsage, ZCodeClientError>)
     }
 
     private let zcodeHome: URL
@@ -31,9 +32,12 @@ public actor ZCodeUsageStore {
     private let statsStore: ZCodeTokenStatsStore
     private let goClient: ZCodeGoUsageClient
     private let glmClient: ZCodeGLMQuotaClient
+    private let commandCodeClient: ZCodeCommandCodeClient
     private var snapshot: ZCodeUsageSnapshot
+    private var selectedProvider: ZCodeProvider?
     private var goBackoff = BackoffState()
     private var glmBackoff = BackoffState()
+    private var commandCodeBackoff = BackoffState()
 
     public init(
         zcodeHome: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".zcode"),
@@ -47,19 +51,23 @@ public actor ZCodeUsageStore {
         )
         self.goClient = ZCodeGoUsageClient(zcodeHome: zcodeHome)
         self.glmClient = ZCodeGLMQuotaClient(zcodeHome: zcodeHome)
+        self.commandCodeClient = ZCodeCommandCodeClient(zcodeHome: zcodeHome)
         self.snapshot = Self.loadSnapshot(from: self.cacheFile)
     }
 
     public func refreshLocal() async -> ZCodeUsageSnapshot {
         guard !Task.isCancelled else { return snapshot }
+        let previous = snapshot
         let now = Date()
-        let result = statsStore.refresh(now: now)
+        let result = autoreleasepool { statsStore.refresh(now: now) }
         guard !Task.isCancelled else { return snapshot }
 
         snapshot.todayTokens = result.todayTokens
         snapshot.cumulativeTokens = result.cumulativeTokens
         snapshot.statsReady = result.statsReady
-        if let provider = result.provider {
+        if let selectedProvider {
+            snapshot.provider = selectedProvider
+        } else if let provider = result.provider {
             snapshot.provider = provider
         } else if result.statsReady, result.todayTokens == nil, result.cumulativeTokens == nil {
             snapshot.provider = .unknown
@@ -71,21 +79,43 @@ public actor ZCodeUsageStore {
         } else {
             snapshot.errors.removeValue(forKey: "stats")
         }
-        snapshot.fetchedAt = Int(now.timeIntervalSince1970)
-        persistSnapshot()
+        if snapshot != previous {
+            snapshot.fetchedAt = Int(now.timeIntervalSince1970)
+            persistSnapshot()
+        }
         return snapshot
     }
+
+    public func logsChanged(_ paths: [String]) { statsStore.logsChanged(paths) }
+    public func selectProvider(_ provider: ZCodeProvider) -> ZCodeUsageSnapshot {
+        selectedProvider = provider
+        snapshot.provider = provider
+        return snapshot
+    }
+    public func invalidateLocalDiscovery() { statsStore.invalidateDiscovery() }
+    public func flushLocalStats() { statsStore.flush() }
 
     public func refreshRemote(force: Bool = false) async -> ZCodeUsageSnapshot {
         guard !Task.isCancelled else { return snapshot }
         let now = Date()
         let shouldFetchGo = goBackoff.canAttempt(at: now, force: force)
         let shouldFetchGLM = glmBackoff.canAttempt(at: now, force: force)
-        guard shouldFetchGo || shouldFetchGLM else { return snapshot }
+        let hasCommandCode = ZCodeCredentialReader(zcodeHome: zcodeHome).discover().commandCodeKey != nil
+        let shouldFetchCommandCode = hasCommandCode && commandCodeBackoff.canAttempt(at: now, force: force)
+        if !hasCommandCode {
+            snapshot.commandCodeRolling = nil
+            snapshot.commandCodeWeekly = nil
+            snapshot.commandCodeMonthly = nil
+        }
+        guard shouldFetchGo || shouldFetchGLM || shouldFetchCommandCode else { return snapshot }
 
         let goClient = self.goClient
         let glmClient = self.glmClient
+        let commandCodeClient = self.commandCodeClient
         let outcomes = await withTaskGroup(of: RemoteOutcome.self, returning: [RemoteOutcome].self) { group in
+            if shouldFetchCommandCode {
+                group.addTask { .commandCode(await commandCodeClient.fetchResult()) }
+            }
             if shouldFetchGo {
                 group.addTask {
                     .go(await goClient.fetchResult())
@@ -111,6 +141,21 @@ public actor ZCodeUsageStore {
                 applyGo(result, at: now)
             case .glm(let result):
                 applyGLM(result, at: now)
+            case .commandCode(let result):
+                switch result {
+                case .success(let usage):
+                    commandCodeBackoff.recordSuccess()
+                    snapshot.commandCodeRolling = usage.rolling
+                    snapshot.commandCodeWeekly = usage.weekly
+                    snapshot.commandCodeMonthly = usage.monthly
+                    snapshot.errors.removeValue(forKey: "commandCode")
+                case .failure(let error):
+                    commandCodeBackoff.recordFailure(at: now)
+                    snapshot.commandCodeRolling = nil
+                    snapshot.commandCodeWeekly = nil
+                    snapshot.commandCodeMonthly = nil
+                    snapshot.errors["commandCode"] = error.safeDescription
+                }
             }
         }
         guard !Task.isCancelled else { return snapshot }

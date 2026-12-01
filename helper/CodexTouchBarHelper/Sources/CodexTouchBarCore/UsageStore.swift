@@ -12,6 +12,17 @@ public final class UsageStore {
         )
     }
 
+    public func resolveOfficialUsage() async throws -> UsageSnapshot {
+        let remote = try await fetchRemoteUsage()
+        try Task.checkCancellation()
+        let snapshot = normalizeUsage(remote.raw, source: remote.source)
+        guard !isUninitializedZeroUsage(snapshot) else {
+            throw UsageError.noUsableUsage("official usage returned an uninitialized snapshot")
+        }
+        writeRemoteCacheIfStable(raw: remote.raw, source: remote.source, snapshot: snapshot)
+        return snapshot
+    }
+
     public func resolveUsage(
         allowRemote: Bool = true,
         cacheMaxAge: TimeInterval? = nil,
@@ -23,7 +34,7 @@ public final class UsageStore {
         if ttl > 0, var cached = try? loadFreshCachedRaw(maxAge: ttl) {
             enrichWithLocalUsage(&cached)
             let snapshot = normalizeUsage(cached, source: "cache")
-            if !isAllZeroUsage(snapshot) {
+            if !isUninitializedZeroUsage(snapshot) {
                 return snapshot
             } else {
                 errors.append("cache: skipped all-zero usage snapshot")
@@ -38,11 +49,11 @@ public final class UsageStore {
                 enrichWithLocalUsage(&raw)
                 let snapshot = normalizeUsage(raw, source: remote.source)
                 try Task.checkCancellation()
-                if isAllZeroUsage(snapshot) {
+                if isUninitializedZeroUsage(snapshot) {
                     do {
                         let (sessionSnapshot, sessionRaw) = try latestSessionSnapshot(error: "remote returned all-zero usage")
                         try Task.checkCancellation()
-                        if !isAllZeroUsage(sessionSnapshot) {
+                        if !isUninitializedZeroUsage(sessionSnapshot) {
                             if writeCache {
                                 writeSessionCacheIfNoOfficialCache(raw: sessionRaw, snapshot: sessionSnapshot)
                             }
@@ -82,7 +93,7 @@ public final class UsageStore {
             var raw = try loadCachedRaw()
             enrichWithLocalUsage(&raw)
             let snapshot = normalizeUsage(raw, source: "cache", error: errors.joined(separator: "; "))
-            if !isAllZeroUsage(snapshot) {
+            if !isUninitializedZeroUsage(snapshot) {
                 return snapshot
             }
             errors.append("cache: skipped stale all-zero usage snapshot")
@@ -96,6 +107,11 @@ public final class UsageStore {
     public func rebuildTokenStats() -> TokenStats {
         tokenStatsStore.load(fullScan: true)
     }
+
+    public var hasPendingTokenStats: Bool { tokenStatsStore.hasPendingWork }
+    public func logsChanged(_ paths: [String]) { tokenStatsStore.logsChanged(paths) }
+    public func invalidateLocalDiscovery() { tokenStatsStore.invalidateDiscovery() }
+    public func flushLocalStats() { tokenStatsStore.flush() }
 
     public func resolveCachedUsage() throws -> UsageSnapshot {
         try loadCachedSnapshot()
@@ -356,26 +372,26 @@ public final class UsageStore {
         return (snapshot, raw)
     }
 
-    func isAllZeroUsage(_ snapshot: UsageSnapshot) -> Bool {
+    func isUninitializedZeroUsage(_ snapshot: UsageSnapshot) -> Bool {
         guard
             let primary = snapshot.primary?.usedPercent,
             let secondary = snapshot.secondary?.usedPercent
         else {
             return false
         }
-        return abs(primary) < 0.001 && abs(secondary) < 0.001
+        guard abs(primary) < 0.001 && abs(secondary) < 0.001 else { return false }
+        // A reset legitimately returns zero usage. Keep rejecting placeholder zeros,
+        // but let the existing quota-cycle stabilizer evaluate a real active window.
+        if let window = snapshot.primary,
+           let minutes = window.windowMinutes, minutes > 0,
+           let reset = window.resetsAt, reset > snapshot.fetchedAt {
+            return false
+        }
+        return true
     }
 
     private func isAllZeroRateLimits(_ rateLimits: JSONObject) -> Bool {
-        let primary = rateLimits["primary"] as? JSONObject
-        let secondary = rateLimits["secondary"] as? JSONObject
-        guard
-            let primaryUsed = doubleValue(primary?["used_percent"]),
-            let secondaryUsed = doubleValue(secondary?["used_percent"])
-        else {
-            return false
-        }
-        return abs(primaryUsed) < 0.001 && abs(secondaryUsed) < 0.001
+        isUninitializedZeroUsage(normalizeUsage(["rate_limits": rateLimits], source: "session"))
     }
 
     private func loadFreshCachedRaw(maxAge: TimeInterval) throws -> JSONObject {

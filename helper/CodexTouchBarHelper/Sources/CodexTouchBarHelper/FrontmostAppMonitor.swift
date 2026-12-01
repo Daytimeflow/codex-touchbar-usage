@@ -1,7 +1,13 @@
 import AppKit
+import CodexTouchBarCore
 
 enum ForegroundTarget: Hashable {
     case codex, zcode, none
+
+    static func quotaTarget(frontmost: Self, selection: ZCodeQuotaRoute?) -> Self {
+        guard frontmost == .zcode else { return frontmost }
+        return selection == .codex ? .codex : .zcode
+    }
 
     static func resolve(bundleIdentifier: String?, candidates: [String], codexTokens: Set<String>) -> Self {
         if bundleIdentifier == "dev.zcode.app" { return .zcode }

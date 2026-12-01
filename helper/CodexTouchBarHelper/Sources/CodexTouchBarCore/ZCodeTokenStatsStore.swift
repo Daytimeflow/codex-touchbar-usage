@@ -13,12 +13,12 @@ final class ZCodeTokenStatsStore {
     private static let cacheVersion = 2
     private static let defaultChunkSize = 2 * 1024 * 1024
 
-    private struct LatestRecord: Codable {
+    private struct LatestRecord: Codable, Equatable {
         var completedAtMilliseconds: Int64
         var providerID: String
     }
 
-    private struct FileState: Codable {
+    private struct FileState: Codable, Equatable {
         var identity: String?
         var observedSize: Int64
         var observedModificationMilliseconds: Int64?
@@ -83,6 +83,27 @@ final class ZCodeTokenStatsStore {
     private var cache: Cache
     // Partial lines stay in memory only. The persisted offset remains at the last complete line.
     private var pendingLines: [String: PendingLine] = [:]
+    private var inventory: RolloutScan?
+    private var discoveredAt = Date.distantPast
+    private var changedPaths: Set<String> = []
+    private var dirty = false
+    private var persistedAt = Date.distantPast
+
+    func logsChanged(_ paths: [String]) {
+        let root = zcodeHome.appendingPathComponent("cli/rollout").path + "/"
+        changedPaths.formUnion(paths.filter {
+            $0.hasPrefix(root) && Self.isRolloutFile(URL(fileURLWithPath: $0))
+        })
+    }
+
+    func invalidateDiscovery() { discoveredAt = .distantPast }
+
+    func flush() {
+        guard dirty else { return }
+        guard persistCache() else { return }
+        dirty = false
+        persistedAt = Date()
+    }
 
 #if ZCODE_TESTING
     static var testingCancelAfterCompleteLines: Int?
@@ -99,7 +120,19 @@ final class ZCodeTokenStatsStore {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> ZCodeTokenStatsResult {
-        let rollout = rolloutFiles()
+        if inventory == nil || now.timeIntervalSince(discoveredAt) >= 60 {
+            inventory = rolloutFiles()
+            discoveredAt = now
+        }
+        var rollout = inventory!
+        if !changedPaths.isEmpty {
+            let changed = changedPaths.sorted().map { URL(fileURLWithPath: $0) }
+            rollout.files = changed + rollout.files.filter { !changedPaths.contains($0.path) }
+            cache.cursorPath = changed.first?.path
+            changedPaths.removeAll()
+            inventory = rollout
+        }
+        let previousFiles = cache.files
         guard rollout.readable else {
             return ZCodeTokenStatsResult(
                 todayTokens: nil,
@@ -126,7 +159,8 @@ final class ZCodeTokenStatsStore {
             )
         }
 
-        persistCache()
+        if previousFiles != cache.files { dirty = true }
+        if now.timeIntervalSince(persistedAt) >= 30 { flush() }
         return aggregate(
             files: files,
             now: now,
@@ -235,7 +269,8 @@ final class ZCodeTokenStatsStore {
                                 break
                             }
                             let lineData = Data(completeData[lineStart..<newlineIndex])
-                            switch parseRequest(lineData, calendar: calendar) {
+                            let parsed = autoreleasepool { parseRequest(lineData, calendar: calendar) }
+                            switch parsed {
                             case .valid(let request):
                                 apply(request, to: &state)
                             case .invalid:
@@ -495,13 +530,16 @@ final class ZCodeTokenStatsStore {
 
         let files: [URL] = enumerator.compactMap { item in
             guard let url = item as? URL else { return nil }
-            guard url.pathExtension == "jsonl", url.lastPathComponent.hasPrefix("model-io-sess_") else {
-                return nil
-            }
+            guard Self.isRolloutFile(url) else { return nil }
             let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
             return values?.isRegularFile == true ? url : nil
         }.sorted { $0.path < $1.path }
         return RolloutScan(files: files, readable: true)
+    }
+
+    private static func isRolloutFile(_ url: URL) -> Bool {
+        url.pathExtension == "jsonl" && (url.lastPathComponent.hasPrefix("model-io-sess_")
+            || url.lastPathComponent.hasPrefix("model-io-session_"))
     }
 
     private func shouldReset(state: FileState, url: URL, currentSize: Int64) -> Bool {
@@ -562,9 +600,12 @@ final class ZCodeTokenStatsStore {
         return Int64((date.timeIntervalSince1970 * 1_000).rounded(.down))
     }
 
-    private func persistCache() {
-        guard let data = try? JSONEncoder.zcodeEncoder.encode(cache) else { return }
-        try? ZCodeAtomicFile.write(data, to: cacheFile)
+    private func persistCache() -> Bool {
+        guard let data = try? JSONEncoder.zcodeEncoder.encode(cache) else { return false }
+        do {
+            try ZCodeAtomicFile.write(data, to: cacheFile)
+            return true
+        } catch { return false }
     }
 
     private static func loadCache(from url: URL) -> Cache {

@@ -4,6 +4,8 @@ struct ZCodeDiscoveredCredentials {
     let goKey: String?
     let glmKey: String?
     let goProviderIDs: Set<String>
+    var commandCodeKey: String? = nil
+    var commandCodeProviderIDs: Set<String> = []
 }
 
 struct ZCodeCredentialReader {
@@ -34,7 +36,10 @@ struct ZCodeCredentialReader {
         var goProviderIDs = Set<String>()
         var baseURLGoKey: String?
         var namedGoKey: String?
+        var currentGoKey: String?
         var glmKey: String?
+        var commandCodeKey: String?
+        var commandCodeProviderIDs = Set<String>()
 
         for providerID in providers.keys.sorted() {
             guard let provider = providers[providerID] as? [String: Any] else { continue }
@@ -57,6 +62,10 @@ struct ZCodeCredentialReader {
             if providerID == "builtin:bigmodel-coding-plan" {
                 glmKey = apiKey ?? glmKey
             }
+            if let baseURL, isCommandCodeBaseURL(baseURL) {
+                commandCodeKey = commandCodeKey ?? apiKey
+                commandCodeProviderIDs.insert(providerID)
+            }
 
             let matchesBaseURL = baseURL.map(isExactGoBaseURL) ?? false
             let matchesExactName = name.map(isExactOpenCodeGoName) ?? false
@@ -71,8 +80,35 @@ struct ZCodeCredentialReader {
             }
         }
 
+        if let root = readObject(from: zcodeHome.appendingPathComponent("v2/provider_config.json")),
+           let config = root["config"] as? [String: Any],
+           let ruleConfig = config["providerConfigRules"] as? [String: Any],
+           let rules = ruleConfig["providerRules"] as? [[String: Any]] {
+            for rule in rules {
+                guard let id = rule["providerId"] as? String,
+                      let config = rule["config"] as? [String: Any] else { continue }
+                let api = config["api"] as? [String: Any]
+                let baseURL = firstNonEmptyString([api?["baseUrl"], api?["baseURL"]])
+                let access = config["access"] as? [String: Any]
+                let key = firstNonEmptyString([access?["apiKey"]])
+                if let baseURL, isCommandCodeBaseURL(baseURL) {
+                    commandCodeProviderIDs.insert(id)
+                    commandCodeKey = key ?? commandCodeKey
+                }
+                // Built-in Go rules inherit their API URL and may only contain access settings.
+                let matchesGo = baseURL.map(isExactGoBaseURL)
+                    ?? ["opencodego", "opencodegoresponses"].contains(normalizedProviderName(id))
+                if matchesGo {
+                    goProviderIDs.insert(id)
+                    currentGoKey = currentGoKey ?? key
+                }
+            }
+        }
+
         let fallbackGoKey: String?
-        if let baseURLGoKey, !baseURLGoKey.isEmpty {
+        if let currentGoKey {
+            fallbackGoKey = currentGoKey
+        } else if let baseURLGoKey, !baseURLGoKey.isEmpty {
             fallbackGoKey = baseURLGoKey
         } else if let namedGoKey, !namedGoKey.isEmpty {
             fallbackGoKey = namedGoKey
@@ -83,12 +119,16 @@ struct ZCodeCredentialReader {
         return ZCodeDiscoveredCredentials(
             goKey: fallbackGoKey,
             glmKey: glmKey,
-            goProviderIDs: goProviderIDs
+            goProviderIDs: goProviderIDs,
+            commandCodeKey: commandCodeKey,
+            commandCodeProviderIDs: commandCodeProviderIDs
         )
     }
 
     func resolver() -> ZCodeProviderResolver {
-        ZCodeProviderResolver(goProviderIDs: discover().goProviderIDs)
+        let credentials = discover()
+        return ZCodeProviderResolver(goProviderIDs: credentials.goProviderIDs,
+                                     commandCodeProviderIDs: credentials.commandCodeProviderIDs)
     }
 
     private func readFallbackGoKey() -> String? {
@@ -104,8 +144,10 @@ struct ZCodeCredentialReader {
 
 struct ZCodeProviderResolver {
     let goProviderIDs: Set<String>
+    var commandCodeProviderIDs: Set<String> = []
 
     func provider(for providerID: String) -> ZCodeProvider {
+        if commandCodeProviderIDs.contains(providerID) { return .commandCode }
         if providerID == "builtin:bigmodel-coding-plan" {
             return .glm
         }
@@ -114,6 +156,14 @@ struct ZCodeProviderResolver {
         }
         return .unknown
     }
+}
+
+func isCommandCodeBaseURL(_ value: String) -> Bool {
+    guard let url = URL(string: value), url.scheme == "https",
+          url.host?.lowercased() == "api.commandcode.ai",
+          url.user == nil, url.password == nil,
+          url.port == nil || url.port == 443 else { return false }
+    return url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "provider/v1"
 }
 
 func readObject(from url: URL) -> [String: Any]? {
@@ -154,7 +204,9 @@ func isExactGoBaseURL(_ value: String) -> Bool {
     guard let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)) else {
         return false
     }
-    guard url.host?.lowercased() == "opencode.ai" else { return false }
+    guard url.scheme?.lowercased() == "https", url.host?.lowercased() == "opencode.ai",
+          url.user == nil, url.password == nil,
+          url.port == nil || url.port == 443 else { return false }
     let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    return "/\(path)" == "/zen/go/v1"
+    return path == "zen/go/v1" || path == "inference/go/v1"
 }

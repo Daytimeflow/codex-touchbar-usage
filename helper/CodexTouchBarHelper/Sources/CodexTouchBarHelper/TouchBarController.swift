@@ -128,6 +128,10 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         }
     }
 
+    func setCodexTitle(_ title: String) {
+        usageView.displayTitle = title
+    }
+
     func update(_ snapshot: ZCodeUsageSnapshot) {
         var previous = zcodeView.snapshot
         previous.fetchedAt = snapshot.fetchedAt

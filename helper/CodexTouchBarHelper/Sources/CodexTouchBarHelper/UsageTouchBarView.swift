@@ -2,6 +2,7 @@ import AppKit
 import CodexTouchBarCore
 
 final class UsageTouchBarView: NSView {
+    var displayTitle = "Codex" { didSet { needsDisplay = true } }
     var snapshot: UsageSnapshot? = .placeholder {
         didSet {
             errorMessage = nil
@@ -57,7 +58,7 @@ final class UsageTouchBarView: NSView {
         let row2Y: CGFloat = 15.0
         let textHeight: CGFloat = 15.0
 
-        drawText("Codex", in: NSRect(x: 8, y: 7.0, width: 60, height: 17), font: codexFont, color: white, alignment: .left)
+        drawText(displayTitle, in: NSRect(x: 8, y: 7.0, width: 60, height: 17), font: codexFont, color: white, alignment: .left)
 
         drawText(UsageFormatting.windowLabel(snapshot.primary), in: NSRect(x: 75, y: row1Y, width: 43, height: textHeight), font: labelFont, color: white, alignment: .left)
         drawText("重置卡", in: NSRect(x: 75, y: row2Y, width: 43, height: textHeight), font: labelFont, color: white, alignment: .left)
@@ -115,7 +116,11 @@ final class UsageTouchBarView: NSView {
 
         let rows = UsageFormatting.tokenRows(snapshot)
         drawText(rows.0, in: NSRect(x: tokenX, y: row1Y, width: 150, height: textHeight), font: tokenFont, color: white, alignment: .left)
-        drawText(rows.1, in: NSRect(x: tokenX, y: row2Y, width: 150, height: textHeight), font: tokenFont, color: white, alignment: .left)
+        drawText(rows.1,
+                 in: NSRect(x: tokenX, y: row2Y, width: 150, height: textHeight),
+                 font: tokenFont,
+                 color: white,
+                 alignment: .left)
 
         if snapshot.source == "placeholder" {
             drawActivityDots()

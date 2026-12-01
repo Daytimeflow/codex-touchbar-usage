@@ -60,12 +60,13 @@ enum ZCodeHTTP {
     static var testingProtocolClasses: [AnyClass]?
 #endif
 
-    static func get(url: URL, apiKey: String) async throws -> Data {
+    static func get(url: URL, apiKey: String, commandCode: Bool = false) async throws -> Data {
         try Task.checkCancellation()
 
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 4
-        configuration.timeoutIntervalForResource = 4
+        let timeout: TimeInterval = commandCode ? 10 : 4
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpShouldSetCookies = false
 #if ZCODE_TESTING
@@ -77,9 +78,10 @@ enum ZCodeHTTP {
 
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 4
+        request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        if commandCode { request.setValue(apiKey, forHTTPHeaderField: "x-api-key") }
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
         do {

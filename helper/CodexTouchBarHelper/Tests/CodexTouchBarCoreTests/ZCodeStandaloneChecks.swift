@@ -107,6 +107,8 @@ enum ZCodeStandaloneChecks {
         var assertions = 0
         assertions += try testQuotaParsers()
         assertions += try testCredentialDiscovery(root: root)
+        assertions += try testCurrentGoConfigurationAndLogs(root: root)
+        assertions += try await testSelectedProviderDominatesLogs(root: root)
         assertions += try testChunkedLines(root: root)
         assertions += try testIncrementalCacheAndMidnight(root: root)
         assertions += try testReplacementAndSourceSelection(root: root)
@@ -210,6 +212,74 @@ enum ZCodeStandaloneChecks {
         return assertions
     }
 
+    private static func testCurrentGoConfigurationAndLogs(root: URL) throws -> Int {
+        var assertions = 0
+        func check(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+            assertions += 1
+            guard condition() else { throw Failure.assertion(message) }
+        }
+        let home = try makeZCodeHome(root: root, name: "current-go")
+        let reader = ZCodeCredentialReader(zcodeHome: home)
+        try writeJSON(["provider": ["legacy-go": ["options": [
+            "baseURL": "https://opencode.ai/zen/go/v1", "apiKey": "revoked-legacy-key"
+        ]]]], to: reader.configURL)
+        let rules: [[String: Any]] = [
+            ["providerId": "opencode-go-responses", "providerName": "OpenCode Go (Responses)",
+             "config": ["access": ["type": "api-key", "apiKey": "current-go-key"]]],
+            ["providerId": "custom-current-go", "config": [
+                "access": ["apiKey": "custom-go-key"],
+                "api": ["baseUrl": "https://opencode.ai/inference/go/v1/"]
+            ]],
+            ["providerId": "untrusted-go", "providerName": "OpenCode Go", "config": [
+                "access": ["apiKey": "wrong-origin-key"],
+                "api": ["baseUrl": "https://opencode.ai.evil.example/zen/go/v1"]
+            ]]
+        ]
+        try writeJSON(["config": ["providerConfigRules": ["providerRules": rules]]],
+                      to: home.appendingPathComponent("v2/provider_config.json"))
+        let discovered = reader.discover()
+        try check(discovered.goKey == "current-go-key", "Current Go Responses key must supersede revoked legacy key")
+        try check(reader.resolver().provider(for: "opencode-go-responses") == .go, "Go Responses provider was not recognized")
+        try check(discovered.goProviderIDs.contains("custom-current-go"), "Current inference Go base URL was not recognized")
+        try check(!discovered.goProviderIDs.contains("untrusted-go"), "Go display name must not override a wrong origin")
+        try check(!isExactGoBaseURL("http://opencode.ai/zen/go/v1"), "Go base URL must require HTTPS")
+        try check(!isExactGoBaseURL("https://user@opencode.ai/zen/go/v1"), "Go base URL must reject user info")
+
+        let store = ZCodeTokenStatsStore(zcodeHome: home, cacheFile: root.appendingPathComponent("current-go-stats.json"))
+        let now = try date("2026-10-26T12:00:00Z")
+        let calendar = utcCalendar()
+        _ = store.refresh(now: now, calendar: calendar)
+        let file = home.appendingPathComponent("cli/rollout/model-io-session_new.jsonl")
+        try writeLines([request(date: "2026-10-26T02:38:42Z", providerID: "opencode-go-responses",
+                                totalTokens: 75, requestID: "current-session")], to: file)
+        store.logsChanged([file.path])
+        let appended = store.refresh(now: now.addingTimeInterval(1), calendar: calendar)
+        try check(appended.provider == .go, "Current session filename must update the active provider immediately")
+        try check(appended.todayTokens == 75, "Current session filename must participate in incremental stats")
+        store.flush()
+        let reopened = ZCodeTokenStatsStore(zcodeHome: home, cacheFile: root.appendingPathComponent("current-go-stats.json"))
+        let restored = reopened.refresh(now: now.addingTimeInterval(2), calendar: calendar)
+        try check(restored.provider == .go && restored.cumulativeTokens == 75, "Current session filename must survive inventory discovery and cache reload")
+        return assertions
+    }
+
+    private static func testSelectedProviderDominatesLogs(root: URL) async throws -> Int {
+        let home = try makeZCodeHome(root: root, name: "selected-provider")
+        try writeLines([request(date: "2026-10-28T08:00:00Z", providerID: "opencode-go",
+                                totalTokens: 30, requestID: "background-go")],
+                       to: home.appendingPathComponent("cli/rollout/model-io-session_background.jsonl"))
+        let store = ZCodeUsageStore(zcodeHome: home, cacheDirectory: root.appendingPathComponent("selected-cache"))
+        _ = await store.selectProvider(.glm)
+        let selected = await store.refreshLocal()
+        guard selected.provider == .glm else { throw Failure.assertion("Background Go log replaced the UI-selected GLM provider") }
+        _ = await store.selectProvider(.unknown)
+        let unavailable = await store.refreshLocal()
+        guard unavailable.provider == .unknown else { throw Failure.assertion("Missing UI selection must not fall back to another conversation") }
+        let switched = await store.selectProvider(.commandCode)
+        guard switched.provider == .commandCode else { throw Failure.assertion("Provider switch waited for a new request") }
+        return 3
+    }
+
     private static func testChunkedLines(root: URL) throws -> Int {
         var assertions = 0
         func check(_ condition: @autoclosure () -> Bool, _ message: String) throws {
@@ -288,6 +358,7 @@ enum ZCodeStandaloneChecks {
         try check(incrementalResult.todayTokens == fullResult.todayTokens, "Incremental and full daily tallies differ")
         try check(incrementalResult.cumulativeTokens == fullResult.cumulativeTokens, "Incremental and full cumulative tallies differ")
 
+        incremental.flush()
         let reloaded = ZCodeTokenStatsStore(zcodeHome: home, cacheFile: cache)
         let reloadedResult = reloaded.refresh(maxBytes: 80, now: dayTwo, calendar: calendar)
         try check(reloadedResult.cumulativeTokens == 23, "Stats cache reload changed cumulative tally")

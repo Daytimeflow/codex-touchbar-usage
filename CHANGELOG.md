@@ -4,6 +4,31 @@ All notable changes to Codex Touch Bar Usage are documented here.
 
 ## Unreleased
 
+- Drop expired quota windows removed by the official API so retired Spark entries cannot block current cache writes.
+
+- Follow the current ZCode model picker with a foreground-only, read-only native
+  Accessibility monitor. Background requests no longer choose the quota source.
+- Route ZCode GPT selections to the local Codex login's official account panel,
+  without using Sub2API balances or claiming its upstream account identity.
+- Discover the updated ChatGPT/Codex packaged CLI locations and wait for the
+  app-server initialize response before sending official usage requests.
+
+- Remove TPS collection, its one-second timer, TPS-only JSONL / SQLite readers,
+  and diagnostic CLI. Keep Codex's yesterday / cumulative token rows; show today's
+  tokens and weekly remaining balance for Go / GOAT, and cumulative tokens for
+  GLM / unknown. ZCode detail tap remains available.
+- Read Go Responses credentials from the current provider rule and recognize
+  both `model-io-sess_*.jsonl` and `model-io-session_*.jsonl` local logs.
+
+- Use foreground-only filesystem notifications for log changes, with bounded
+  work queues and 60-second inventory fallback. Reuse statistics in memory,
+  batch changed cache writes.
+  Release temporary JSON objects per record and send quota refresh failures
+  to macOS unified logging instead of growing the helper's stderr file.
+
+- Add CommandCode GOAT in ZCode with five-hour/monthly balance bars, weekly
+  balance, reset dates, and expanded details; support provider configuration rules.
+
 - Add a separate ZCode panel for GLM and OpenCode Go quota balances, with
   incremental local token statistics and tap-to-expand details.
 - Preserve the existing Codex drawing and quota semantics while routing updates

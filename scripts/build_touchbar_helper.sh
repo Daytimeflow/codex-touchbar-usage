@@ -60,7 +60,7 @@ if [[ ! -x "${BINARY}" ]]; then
 fi
 
 rm -rf "${APP_DIR}"
-mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+mkdir -p "${APP_DIR}/Contents/MacOS"
 cp "${BINARY}" "${APP_DIR}/Contents/MacOS/CodexTouchBarHelper"
 cp "${PACKAGE_DIR}/AppBundle/Info.plist" "${APP_DIR}/Contents/Info.plist"
 chmod +x "${APP_DIR}/Contents/MacOS/CodexTouchBarHelper"

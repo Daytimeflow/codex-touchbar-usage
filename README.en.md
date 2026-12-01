@@ -49,7 +49,7 @@ It is not Electron, not a WebView, and not a fragile pile of separate Touch Bar 
 
 ## Why This Project
 
-This source checkout adds **ZCode support**: GLM / OpenCode Go balances and today's local tokens while ZCode is focused, with tap-to-expand quota details. The Codex panel is preserved. Previously published archives do not include this extension; install from this checkout. See [ZCode usage](docs/zcode-usage.md) for details and data definitions.
+This source checkout includes **ZCode support** that follows the current conversation's model picker without waiting for a request. GLM / OpenCode Go / CommandCode GOAT use their own quota sources. GPT conversations show the official quota, reset cards, and account tokens of the locally signed-in Codex account, not Sub2API or its routed account. Go / GOAT retain today's tokens and weekly remaining balance; GLM retains today's and cumulative tokens. Model following requires macOS Accessibility permission for the helper; it reads the picker only and records no chat content. Published archives do not include this extension; install from this checkout. See [ZCode usage](docs/zcode-usage.md) for details.
 
 | Design priority | Codex Touch Bar Usage |
 | --- | --- |
