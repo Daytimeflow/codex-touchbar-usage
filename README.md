@@ -50,7 +50,7 @@ brew install --cask daytimeflow/tap/codex-touchbar-usage
 
 **GitHub Release（Apple Silicon）**
 
-从 [Releases (v0.5.0)](https://github.com/Daytimeflow/AgentBar/releases/latest) 下载 `CodexTouchBarUsage-v0.5.0-arm64.zip` 与 `.sha256`，校验后解压运行 `./install.sh`。
+从 [Releases (v0.5.1)](https://github.com/Daytimeflow/AgentBar/releases/latest) 下载 `CodexTouchBarUsage-v0.5.1-arm64.zip` 与 `.sha256`，校验后解压运行 `./install.sh`。
 
 **源码编译安装**
 

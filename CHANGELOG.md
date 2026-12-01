@@ -2,6 +2,18 @@
 
 All notable changes to Codex Touch Bar Usage are documented here.
 
+## [0.5.1] - 2026-12-01
+
+### Fixed
+
+- Ignore DSH background helper requests (`composer-prediction`, `session-title`, `compaction`) in `requests.jsonl` and rank mixed sessions by token volume so GPT sessions are never hijacked back to OpenCode Go.
+- Add `openai-codex` to the official Codex subscription provider whitelist in `SubscriptionRouter`.
+- Trigger immediate cross-pool quota refresh and cached official Codex loading in `HarnessCoordinator` when local logs reveal a subscription pool switch.
+
+### Changed
+
+- Rebranded GitHub repository to `Daytimeflow/AgentBar`, streamlined bilingual READMEs, and replaced the legacy demo with a bright 8-scene MacBook Pro hardware `assets/demo.gif`.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added
