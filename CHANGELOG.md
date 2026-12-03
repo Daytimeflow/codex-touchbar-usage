@@ -2,6 +2,17 @@
 
 All notable changes to Codex Touch Bar Usage are documented here.
 
+## [0.6.0] - 2026-12-03
+
+### Added
+
+- **Antigravity Native Quota Cascade & Missing-Window Retention**: Reads Antigravity quota directly from the local daemon loopback RPC (`daemon/hub_*.json` for 2.37+ and `ls_*.json`, streamed with a 1 MiB cap) with a throttled `agy usage --json` CLI fallback and Cockpit Tools fallback — no longer requiring Cockpit Tools to stay running. Preserves unexpired missing windows across responses with per-window staleness tracking.
+- **Claude Official 5h / 7d Quota**: Reads official 5-hour and 7-day utilization directly from local `~/.claude.json` (`cachedUsageUtilization`) or Claude Desktop's Chromium SimpleCache (`Cache_Data/*_0`, read-only, zero cookies/OAuth tokens), upgrading official Claude sessions to native 5h/1周 quota bars while gracefully falling back to metric bars when absent. Filters `<synthetic>` records.
+- **ZCode No-Accessibility Local DB Fallback**: When macOS Accessibility permission is not granted, ZCode automatically falls back to reading the latest non-auxiliary request (`model_usage`, filtering `compact`, `session_title`, `goal_completion_verification`) from `~/.zcode/cli/db/db.sqlite`, enabling automatic subscription routing without Accessibility permission while keeping AX live-picker priority when authorized.
+- **Live Compact Quota in macOS Menu Bar**: Optional compact quota readout right next to the Menu Bar icon (e.g. `AGY 63%·90%`), with Menu Bar toggles for On/Off and `Remaining % / Used %` persisted atomically to `config.json` (preserving unknown fields), plus critical red (≥95% used) and stale dimming states.
+- **Reasoning Effort Badges & Signal Provenance**: Parses reasoning effort (`low`/`medium`/`high`/`xhigh`/`max`/`ultra`) and fast mode across Codex, Claude, DSH, Antigravity, and ZCode; displays a zero-CPU static `Effort` pill in expanded detail views and surfaces both effort and evidence provenance (`liveUI` / `configured` / `recentRequest`) in the Menu Bar and `--harnesses-json`.
+- Clarified the Menu Bar Accessibility item copy so users know it is only required for ZCode pre-send live picker following.
+
 ## [0.5.1] - 2026-12-01
 
 ### Fixed

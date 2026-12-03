@@ -18,7 +18,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onRefreshNow: { [weak self] in self?.coordinator?.refreshNow() },
             onOpenAccessibilitySettings: { [weak self] in self?.coordinator?.openAccessibilitySettings() },
             onOpenLogsFolder: { [weak self] in self?.coordinator?.openLogsFolder() },
-            onQuit: { [weak self] in self?.coordinator?.quit() }
+            onQuit: { [weak self] in self?.coordinator?.quit() },
+            onToggleMenuBarQuota: { [weak self] in self?.coordinator?.setShowMenuBarQuota($0) },
+            onSelectMenuBarQuotaMode: { [weak self] in self?.coordinator?.setMenuBarQuotaMode($0) }
         )
         let coordinator = HarnessCoordinator(
             config: HarnessConfig.load(), configuration: configuration,

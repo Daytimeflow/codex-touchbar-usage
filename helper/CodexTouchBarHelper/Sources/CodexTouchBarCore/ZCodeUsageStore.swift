@@ -8,6 +8,7 @@ public actor ZCodeUsageStore {
     }
 
     private let credentialReader: ZCodeCredentialReader
+    let databaseURL: URL
     private let cacheFile: URL
     private let statsStore: ZCodeTokenStatsStore
     private let goClient: ZCodeGoUsageClient
@@ -25,6 +26,7 @@ public actor ZCodeUsageStore {
         cacheDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/touchbar-usage"),
         fallbackAuthURL: URL? = nil
     ) {
+        self.databaseURL = zcodeHome.appendingPathComponent("cli/db/db.sqlite")
         self.credentialReader = ZCodeCredentialReader(zcodeHome: zcodeHome, fallbackAuthURL: fallbackAuthURL)
         self.cacheFile = cacheDirectory.appendingPathComponent("zcode-usage-cache.json")
         self.statsStore = ZCodeTokenStatsStore(

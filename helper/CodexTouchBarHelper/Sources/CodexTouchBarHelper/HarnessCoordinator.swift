@@ -109,7 +109,7 @@ final class HarnessCoordinator {
         var includeAllProviders = false
     }
 
-    private let config: HarnessConfig
+    private(set) var config: HarnessConfig
     private let touchBarController: TouchBarController
     private let menuBarController: MenuBarController
     private let codexLoader: CodexUsageLoader
@@ -166,6 +166,7 @@ final class HarnessCoordinator {
     private var codexSignal: ActiveModelSignal?
     private var zcodeSnapshot: ZCodeUsageSnapshot?
     private var zcodeLocalSnapshot: ZCodeUsageSnapshot?
+    private var zcodeDBSignal: ActiveModelSignal?
     private var zcodeQuotaTimes: [ZCodeProvider: Int] = [:]
     private var dshSnapshot: DSHUsageSnapshot?
     private var openCodeSnapshot: OpenCodeUsageSnapshot?
@@ -241,6 +242,28 @@ final class HarnessCoordinator {
         } else {
             refreshLocal(rescan: true)
             refreshRemote(RemoteRequest(force: true))
+        }
+    }
+
+    public func setShowMenuBarQuota(_ show: Bool) {
+        var next = config
+        next.showMenuBarQuota = show
+        saveMenuBarPreferences(next)
+    }
+
+    public func setMenuBarQuotaMode(_ mode: MenuBarQuotaMode) {
+        var next = config
+        next.menuBarQuotaMode = mode
+        saveMenuBarPreferences(next)
+    }
+
+    private func saveMenuBarPreferences(_ next: HarnessConfig) {
+        do {
+            try next.save()
+            config = next
+            updateMenuBar()
+        } catch {
+            NSLog("AgentBar could not save Menu Bar quota preferences")
         }
     }
 
@@ -343,7 +366,10 @@ final class HarnessCoordinator {
         let roots: [(URL, Set<String>)]
         switch target {
         case .codex: roots = [(codexLogRoot, ["jsonl"])]
-        case .zcode: roots = [(home.appendingPathComponent(".zcode/cli/rollout"), ["jsonl"])]
+        case .zcode: roots = [
+            (home.appendingPathComponent(".zcode/cli/rollout"), ["jsonl"]),
+            (home.appendingPathComponent(".zcode/cli/db"), ["sqlite", "sqlite-wal"])
+        ]
         case .dsh: roots = [
             (home.appendingPathComponent(".dsh/storages/cost-meter"), ["json"]),
             (home.appendingPathComponent(".dsh/profiles/desktop"), ["yml"]),
@@ -505,7 +531,9 @@ final class HarnessCoordinator {
             if !paths.isEmpty { await zcodeStore.logsChanged(paths) }
             guard isCurrent(expected) else { return }
             let snapshot = await zcodeStore.refreshLocal()
+            let dbSignal = await zcodeStore.dbSignal
             guard isCurrent(expected) else { return }
+            zcodeDBSignal = dbSignal
             zcodeLocalSnapshot = snapshot
             hasMore = !snapshot.statsReady
         case .dsh:
@@ -578,7 +606,12 @@ final class HarnessCoordinator {
     private var activeSignal: ActiveModelSignal? {
         switch target {
         case .codex: return codexSignal ?? ActiveModelSignal(harness: .codex, source: "codex-session")
-        case .zcode: return zcodeObservation.activeSignal
+        case .zcode:
+            if AXIsProcessTrusted(), let selection = zcodeObservation.activeSignal,
+               !zcodeObservation.isAwaitingSelection || isObservingZCode {
+                return selection
+            }
+            return zcodeDBSignal
         case .dsh: return dshSnapshot?.activeSignal
         case .opencode: return openCodeSnapshot?.activeSignal
         case .claude: return claudeSnapshot?.activeSignal
@@ -600,8 +633,7 @@ final class HarnessCoordinator {
         guard isRefreshing else { return }
         let pool = SubscriptionRouter.resolve(activeSignal).pool
         switchRemotePool(to: pool)
-        guard pool != .unknown && pool != .payAsYouGo,
-              target != .antigravity else { return }
+        guard pool != .unknown, pool != .payAsYouGo, pool != .claudeOfficial else { return }
         var pending = pendingRemote ?? RemoteRequest()
         pending.force = pending.force || request.force
         pending.includeAllProviders = pending.includeAllProviders || request.includeAllProviders
@@ -669,11 +701,11 @@ final class HarnessCoordinator {
             case .glmCodingPlan:
                 await self.refreshZCode(.glm, request: request, generation: expected)
             case .antigravityGemini, .antigravityThirdParty:
-                let snapshot = await self.antigravityStore.refreshQuotas()
+                let snapshot = await self.antigravityStore.refreshNativeQuotas()
                 guard self.isCurrent(expected) else { return }
                 self.antigravitySnapshot = snapshot
                 self.render()
-            case .unknown, .payAsYouGo: break
+            case .unknown, .payAsYouGo, .claudeOfficial: break
             }
         }
     }
@@ -803,7 +835,7 @@ final class HarnessCoordinator {
                 status = "Showing local usage until official quota is available"
                 health = .stale
             }
-        } else if harness == .zcode {
+        } else if harness == .zcode, activeSignal?.evidence != .recentRequest {
             status = zcodeObservation.staleMessage(lockedOffscreen: lockedHarness == .zcode && activeFrontmost != .zcode)
             if status != nil { health = .stale }
         }
@@ -836,7 +868,8 @@ final class HarnessCoordinator {
                               row1: model.row1, row2: model.row2, summaryRow1: model.summaryRow1,
                               summaryRow2: model.summaryRow2, details: model.details,
                               detailSummary1: model.detailSummary1, detailSummary2: model.detailSummary2,
-                              health: model.health, statusMessage: model.statusMessage, updatedAt: model.updatedAt)
+                              health: model.health, statusMessage: model.statusMessage, updatedAt: model.updatedAt,
+                              effortBadge: model.effortBadge, evidenceLabel: model.evidenceLabel)
         } ?? model
         if present { touchBarController.show(model: model, target: target) }
         else { touchBarController.update(model: model) }
@@ -855,7 +888,8 @@ final class HarnessCoordinator {
         })
         menuBarController.update(status: MenuBarStatus(
             activeFrontmost: activeFrontmost.harnessID, lockedHarness: lockedHarness,
-            displayedModel: displayedModel, accessibilityTrusted: AXIsProcessTrusted(), harnessHealth: entries
+            displayedModel: displayedModel, accessibilityTrusted: AXIsProcessTrusted(), harnessHealth: entries,
+            showMenuBarQuota: config.showMenuBarQuota, menuBarQuotaMode: config.menuBarQuotaMode
         ))
     }
 }

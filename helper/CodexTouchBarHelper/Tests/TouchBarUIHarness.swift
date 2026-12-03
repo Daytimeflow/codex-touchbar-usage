@@ -336,15 +336,76 @@ struct TouchBarUIHarness {
         )
         precondition(openCodeGptModel.title == "OpenC" && openCodeGptModel.subtitleTag == "GPT")
 
+        // 5.6 v0.6.0 Claude Official 5h/7d & Static Effort Micro-Badge models
+        var claudeOfficialSnap = claudeSnap
+        claudeOfficialSnap.fiveHour = ZCodeQuota(usedPercent: 28, resetsAt: now + 3 * 3_600 + 1_200)
+        claudeOfficialSnap.sevenDay = ZCodeQuota(usedPercent: 61, resetsAt: now + 4 * 86_400 + 7_200)
+        claudeOfficialSnap.sevenDayOpus = ZCodeQuota(usedPercent: 45, resetsAt: now + 4 * 86_400)
+        claudeOfficialSnap.sevenDaySonnet = ZCodeQuota(usedPercent: 22, resetsAt: now + 4 * 86_400)
+        claudeOfficialSnap.quotaUpdatedAt = now - 45
+        claudeOfficialSnap.quotaSource = "claude-desktop-cache"
+        var officialPools = routingPools
+        officialPools.claude = claudeOfficialSnap
+        let (claudeOfficialModel, claudeOfficialRoute) = SubscriptionPanelComposer.compose(
+            harness: .claude,
+            signal: ActiveModelSignal(
+                harness: .claude,
+                providerID: "anthropic",
+                modelID: "claude-opus-4-6",
+                baseURLHost: "api.anthropic.com",
+                source: "claude-jsonl",
+                observedAt: now,
+                evidence: .recentRequest,
+                effort: "high"
+            ),
+            pools: officialPools,
+            now: now
+        )
+        precondition(claudeOfficialRoute.pool == .claudeOfficial)
+        precondition(claudeOfficialModel.harness == .claude && claudeOfficialModel.title == "Claude")
+        precondition(claudeOfficialModel.subtitleTag == nil && claudeOfficialModel.accent == .claudeTerracotta)
+        precondition(claudeOfficialModel.effortBadge == "high")
+        if case .quotaBar("5小时", let fiveH?, _, _) = claudeOfficialModel.row1,
+           case .quotaBar("1周", let sevenD?, _, _) = claudeOfficialModel.row2 {
+            precondition(fiveH == 28 && sevenD == 61)
+        } else {
+            preconditionFailure("expected official Claude 5小时/1周 quota bars")
+        }
+
+        var effortAgySnap = freshAntigravitySnap
+        effortAgySnap.latestModel = "gemini-3-pro"
+        var effortPools = routingPools
+        effortPools.antigravity = effortAgySnap
+        let (effortDetailModel, _) = SubscriptionPanelComposer.compose(
+            harness: .antigravity,
+            signal: ActiveModelSignal(
+                harness: .antigravity,
+                modelID: "gemini-3-pro",
+                source: "agy-transcript",
+                observedAt: now,
+                evidence: .recentRequest,
+                effort: "ultra"
+            ),
+            pools: effortPools,
+            now: now
+        )
+        precondition(effortDetailModel.effortBadge == "ultra" && effortDetailModel.details.count == 5)
+
         let allModels = [
             codexModel, codexStaleModel, zcodeGoModel, zcodeGoatModel,
             dshModel, openCodeModel, claudeModel, antigravityModel, maxAntigravityModel,
-            dshGptModel, dshApiModel, agy3pModel, claudeGlmModel, claudeGoatModel, openCodeGptModel
+            dshGptModel, dshApiModel, agy3pModel, claudeGlmModel, claudeGoatModel, openCodeGptModel,
+            claudeOfficialModel, effortDetailModel
         ]
         for model in allModels {
             assertPanelFits(model)
         }
         assertDetailColumnsFit(antigravityModel)
+        assertDetailColumnsFit(claudeOfficialModel)
+        assertDetailColumnsFit(effortDetailModel)
+        for badge in ["low", "medium", "high", "xhigh", "max", "ultra", "fast"] {
+            assertEffortBadgeFits(badge: badge, summary1: effortDetailModel.detailSummary1, summary2: effortDetailModel.detailSummary2)
+        }
         for (title, tag) in [
             ("DSH", "Go"), ("DSH", "GPT"), ("DSH", "API"),
             ("AGY", "Gem"), ("AGY", "3P"),
@@ -426,6 +487,20 @@ struct TouchBarUIHarness {
         let claudeGlmRep = try renderRetina(unified, to: directory.appendingPathComponent("14-claude-glm.png"))
         precondition(claudeGlmRep.pixelsWide == 1440 && claudeGlmRep.pixelsHigh == 60)
 
+        // v0.6.0 previews (15: Claude official 5h/7d, 16: Expanded 5-column detail with static Effort micro-badge)
+        unified.model = claudeOfficialModel
+        precondition(!unified.showsDetails)
+        let claudeOfficialRep = try renderRetina(unified, to: directory.appendingPathComponent("15-claude-official.png"))
+        precondition(claudeOfficialRep.pixelsWide == 1440 && claudeOfficialRep.pixelsHigh == 60)
+
+        unified.model = effortDetailModel
+        unified.setDetailsExpanded(true)
+        precondition(unified.showsDetails)
+        let effortDetailRep = try renderRetina(unified, to: directory.appendingPathComponent("16-effort-detail.png"))
+        precondition(effortDetailRep.pixelsWide == 1440 && effortDetailRep.pixelsHigh == 60)
+        unified.setDetailsExpanded(false)
+        precondition(!unified.showsDetails)
+
         // 6. TouchBarController unified v0.4.0 API cycle check across all 6 harnesses
         var controllerToggles: [Bool] = []
         controller.onToggleDetails = { controllerToggles.append($0) }
@@ -443,14 +518,18 @@ struct TouchBarUIHarness {
         controller.hideImmediately()
         precondition(!controller.isPresented)
 
-        // 7. MenuBarController smoke test (all 6 harnesses + lock/auto + accessibility)
+        // 7. MenuBarController smoke & v0.6.0 live quota / effort / evidence / accessibility tests
         var selectedLocks: [HarnessID?] = []
+        var toggledQuotaEvents: [Bool] = []
+        var selectedQuotaModes: [MenuBarQuotaMode] = []
         let menuBar = MenuBarController(
             onSelectLock: { selectedLocks.append($0) },
             onRefreshNow: {},
             onOpenAccessibilitySettings: {},
             onOpenLogsFolder: {},
-            onQuit: {}
+            onQuit: {},
+            onToggleMenuBarQuota: { toggledQuotaEvents.append($0) },
+            onSelectMenuBarQuotaMode: { selectedQuotaModes.append($0) }
         )
         menuBar.update(status: MenuBarStatus(
             activeFrontmost: .antigravity,
@@ -466,6 +545,90 @@ struct TouchBarUIHarness {
                 .antigravity: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now - 10)
             ]
         ))
+        // Clarified Accessibility copy when untrusted
+        precondition(
+            menuBar.menuItems.contains(where: { $0.title == "ZCode 选型秒切（辅助功能）：未授权（仅免发消息需要）" }),
+            "expected clarified untrusted accessibility item"
+        )
+        // Live Menu Bar quota formatting: .remaining mode (24% used -> 76%, 52% used -> 48%)
+        let remainingAttr = menuBar.statusBarAttributedTitle
+        precondition(remainingAttr?.string == "AGY 76%·48%", "expected AGY 76%·48%, got \(String(describing: remainingAttr?.string))")
+        precondition((remainingAttr?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor) == .labelColor)
+
+        // Live Menu Bar quota formatting: .used mode
+        menuBar.update(status: MenuBarStatus(
+            activeFrontmost: .antigravity,
+            lockedHarness: nil,
+            displayedModel: antigravityModel,
+            accessibilityTrusted: true,
+            harnessHealth: [.antigravity: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now)],
+            showMenuBarQuota: true,
+            menuBarQuotaMode: .used
+        ))
+        precondition(
+            menuBar.menuItems.contains(where: { $0.title == "ZCode 选型秒切（辅助功能）：已授权" }),
+            "expected clarified trusted accessibility item"
+        )
+        let usedAttr = menuBar.statusBarAttributedTitle
+        precondition(usedAttr?.string == "AGY 24%·52%", "expected AGY 24%·52%, got \(String(describing: usedAttr?.string))")
+        precondition((usedAttr?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor) == .labelColor)
+
+        // Critical red state (>= 95% used / <= 5% remaining)
+        var criticalAgySnap = antigravitySnap
+        criticalAgySnap.gemini5h = ZCodeQuota(usedPercent: 97, resetsAt: now + 3_600)
+        let criticalAgyModel = criticalAgySnap.toPanelModel(now: now)
+        menuBar.update(status: MenuBarStatus(
+            activeFrontmost: .antigravity,
+            lockedHarness: nil,
+            displayedModel: criticalAgyModel,
+            accessibilityTrusted: true,
+            harnessHealth: [.antigravity: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now)],
+            showMenuBarQuota: true,
+            menuBarQuotaMode: .remaining
+        ))
+        let criticalAttr = menuBar.statusBarAttributedTitle
+        precondition(criticalAttr?.string == "AGY 3%·48%", "expected AGY 3%·48%, got \(String(describing: criticalAttr?.string))")
+        precondition((criticalAttr?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor) == .systemRed)
+
+        // Stale dimmed state
+        menuBar.update(status: MenuBarStatus(
+            activeFrontmost: .codex,
+            lockedHarness: nil,
+            displayedModel: codexStaleModel,
+            accessibilityTrusted: true,
+            harnessHealth: [.codex: MenuBarHarnessEntry(health: .stale, detail: "Timeout", updatedAt: now - 120)],
+            showMenuBarQuota: true,
+            menuBarQuotaMode: .remaining
+        ))
+        let staleAttr = menuBar.statusBarAttributedTitle
+        precondition(staleAttr?.string == "Codex 22%", "expected Codex 22%, got \(String(describing: staleAttr?.string))")
+        precondition((staleAttr?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor) == .secondaryLabelColor)
+
+        // Toggle off -> nil / icon-only
+        menuBar.update(status: MenuBarStatus(
+            activeFrontmost: .antigravity,
+            lockedHarness: nil,
+            displayedModel: antigravityModel,
+            accessibilityTrusted: true,
+            harnessHealth: [.antigravity: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now)],
+            showMenuBarQuota: false,
+            menuBarQuotaMode: .remaining
+        ))
+        precondition(menuBar.statusBarAttributedTitle == nil, "toggle off must clear live quota title")
+
+        // Verify dropdown toggle & mode menu items + checkmarks + callbacks
+        let toggleItem = menuBar.menuItems.first(where: { $0.title == "菜单栏显示额度" })
+        let remainingModeItem = menuBar.menuItems.first(where: { $0.title == "额度口径：显示剩余 %" })
+        let usedModeItem = menuBar.menuItems.first(where: { $0.title == "额度口径：显示已用 %" })
+        precondition(toggleItem?.state == .off && remainingModeItem?.state == .on && usedModeItem?.state == .off)
+        if let action = toggleItem?.action, let target = toggleItem?.target as? NSObject {
+            target.perform(action, with: toggleItem)
+        }
+        if let action = usedModeItem?.action, let target = usedModeItem?.target as? NSObject {
+            target.perform(action, with: usedModeItem)
+        }
+        precondition(toggledQuotaEvents == [true] && selectedQuotaModes == [.used])
+
         menuBar.update(status: MenuBarStatus(
             activeFrontmost: .claude,
             lockedHarness: .antigravity,
@@ -482,8 +645,59 @@ struct TouchBarUIHarness {
             accessibilityTrusted: true,
             harnessHealth: [.dsh: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now)]
         ))
-        precondition(menuBar.statusHeaderTitle == "当前面板：DSH → GPT",
-                     "expected live route header, got \(String(describing: menuBar.statusHeaderTitle))")
+        precondition(menuBar.statusHeaderTitle == "当前面板：DSH → GPT（最近请求）",
+                     "expected live route header with evidence, got \(String(describing: menuBar.statusHeaderTitle))")
+
+        // Effort + Evidence header & tooltip checks
+        let (dshUltraModel, _) = SubscriptionPanelComposer.compose(
+            harness: .dsh,
+            signal: ActiveModelSignal(
+                harness: .dsh,
+                providerID: "dsh-codex-subscription",
+                modelID: "gpt-5.4",
+                source: "dsh-patch",
+                observedAt: now,
+                evidence: .configured,
+                effort: "ultra"
+            ),
+            pools: routingPools,
+            now: now
+        )
+        menuBar.update(status: MenuBarStatus(
+            activeFrontmost: .dsh,
+            lockedHarness: nil,
+            displayedModel: dshUltraModel,
+            accessibilityTrusted: true,
+            harnessHealth: [.dsh: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now)]
+        ))
+        precondition(menuBar.statusHeaderTitle == "当前面板：DSH → GPT · ultra（配置）",
+                     "expected effort+evidence route header, got \(String(describing: menuBar.statusHeaderTitle))")
+        precondition(menuBar.statusBarToolTip.contains("DSH → GPT · ultra（配置）"),
+                     "expected tooltip with effort+evidence, got \(menuBar.statusBarToolTip)")
+
+        let (zcodeDbGoModel, _) = SubscriptionPanelComposer.compose(
+            harness: .zcode,
+            signal: ActiveModelSignal(
+                harness: .zcode,
+                providerID: "go",
+                modelID: "glm-5",
+                source: "zcode-db",
+                observedAt: now,
+                evidence: .recentRequest,
+                effort: "high"
+            ),
+            pools: routingPools,
+            now: now
+        )
+        menuBar.update(status: MenuBarStatus(
+            activeFrontmost: .zcode,
+            lockedHarness: nil,
+            displayedModel: zcodeDbGoModel,
+            accessibilityTrusted: false,
+            harnessHealth: [.zcode: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now)]
+        ))
+        precondition(menuBar.statusHeaderTitle == "当前面板：ZCode → Go · high（最近请求）",
+                     "expected ZCode Go effort+evidence header, got \(String(describing: menuBar.statusHeaderTitle))")
 
         menuBar.update(status: MenuBarStatus(
             activeFrontmost: .claude,
@@ -492,7 +706,7 @@ struct TouchBarUIHarness {
             accessibilityTrusted: true,
             harnessHealth: [.antigravity: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now)]
         ))
-        precondition(menuBar.statusHeaderTitle == "当前面板：AGY → 3P（已锁定 · 前台: Claude）",
+        precondition(menuBar.statusHeaderTitle == "当前面板：AGY → 3P（最近请求 · 已锁定 · 前台: Claude）",
                      "expected locked route header, got \(String(describing: menuBar.statusHeaderTitle))")
 
         menuBar.update(status: MenuBarStatus(
@@ -502,12 +716,12 @@ struct TouchBarUIHarness {
             accessibilityTrusted: true,
             harnessHealth: [.claude: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now)]
         ))
-        precondition(menuBar.statusHeaderTitle == "当前面板：Claude → GLM",
+        precondition(menuBar.statusHeaderTitle == "当前面板：Claude → GLM（最近请求）",
                      "expected Claude route header, got \(String(describing: menuBar.statusHeaderTitle))")
 
         precondition(selectedLocks.isEmpty)
 
-        print("Native AppKit multi-harness rendering & MenuBar smoke: PASS (14 @2x PNGs written to \(directory.path))")
+        print("Native AppKit multi-harness rendering & MenuBar smoke: PASS (16 @2x PNGs written to \(directory.path))")
     }
 
     @MainActor static func assertStackedIdentityFits(title: String, subtitleTag: String) {
@@ -550,6 +764,23 @@ struct TouchBarUIHarness {
         let size = (value as NSString).size(withAttributes: [.font: TouchBarTypography.summary])
         precondition(size.width <= TouchBarMetrics.summaryWidth && size.height <= TouchBarMetrics.rowHeight,
                      "summary row must fit: \(value) is \(size)")
+    }
+
+    @MainActor static func assertEffortBadgeFits(badge: String, summary1: String, summary2: String) {
+        let layout = TouchBarPanelRenderer.detailEffortBadgeLayout(badge: badge)
+        let rightLimit = TouchBarMetrics.summaryX + TouchBarMetrics.summaryWidth
+        precondition(layout.pillRect.maxX <= rightLimit + 0.01,
+                     "effort pill exceeds summary bay right bound: \(layout.pillRect)")
+        precondition(layout.pillRect.minY >= 1.5 && layout.pillRect.maxY <= TouchBarMetrics.canvasSize.height - 1.5,
+                     "effort pill vertically out of bounds: \(layout.pillRect)")
+        precondition(layout.measuredTextWidth <= layout.textRect.width + 0.5,
+                     "effort pill text overflow: \(layout.label) is \(layout.measuredTextWidth)pt > \(layout.textRect.width)pt")
+        precondition(TouchBarMetrics.summaryX + layout.summaryMaxWidth + TouchBarMetrics.effortPillSummaryGap <= layout.pillRect.minX + 0.01,
+                     "effort pill overlaps summary column: \(layout)")
+        let s1Width = (summary1 as NSString).size(withAttributes: [.font: TouchBarTypography.summary]).width
+        let s2Width = (summary2 as NSString).size(withAttributes: [.font: TouchBarTypography.summary]).width
+        precondition(s1Width <= layout.summaryMaxWidth && s2Width <= layout.summaryMaxWidth,
+                     "detail summary overlaps effort pill (\(layout.label)): s1=\(s1Width) s2=\(s2Width) max=\(layout.summaryMaxWidth)")
     }
 
     @MainActor static func assertDetailColumnsFit(_ model: TouchBarPanelModel) {

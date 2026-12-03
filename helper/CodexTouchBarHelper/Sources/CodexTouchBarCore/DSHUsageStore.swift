@@ -210,6 +210,7 @@ public actor DSHUsageStore {
         var blockIndent: Int?
         var provider: String?
         var model: String?
+        var effort: String?
         for line in contents.split(whereSeparator: \.isNewline) {
             let indent = line.prefix(while: \.isWhitespace).count
             let text = line.trimmingCharacters(in: .whitespaces)
@@ -227,10 +228,11 @@ public actor DSHUsageStore {
             } else if blockIndent != nil {
                 if key == "provider" { provider = value }
                 if key == "model" { model = value }
+                if key == "reasoningEffort" { effort = value }
             }
         }
         return Self.signal(provider, model, source: "cordis-patch",
-                           at: Int(modificationDate(from: metadata).timeIntervalSince1970))
+                           at: Int(modificationDate(from: metadata).timeIntervalSince1970), effort: effort)
     }
 
     private func requestSignal() -> ActiveModelSignal? {
@@ -265,10 +267,11 @@ public actor DSHUsageStore {
                       source: "ledger-session", at: Int(session.0 / 1_000))
     }
 
-    private static func signal(_ provider: String?, _ model: String?, source: String, at: Int) -> ActiveModelSignal? {
+    private static func signal(_ provider: String?, _ model: String?, source: String, at: Int, effort: String? = nil) -> ActiveModelSignal? {
         guard let provider = ActiveModelSignal.identifier(provider),
               let model = ActiveModelSignal.identifier(model) else { return nil }
-        return ActiveModelSignal(harness: .dsh, providerID: provider, modelID: model, source: source, observedAt: at)
+        return ActiveModelSignal(harness: .dsh, providerID: provider, modelID: model, source: source, observedAt: at,
+                                 evidence: source == "cordis-patch" ? .configured : .recentRequest, effort: effort)
     }
 
     private static func epochSeconds(_ value: Int64) -> Int {

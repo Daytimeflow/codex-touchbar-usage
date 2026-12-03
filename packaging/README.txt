@@ -1,4 +1,4 @@
-AgentBar v0.5.1 (formerly Codex Touch Bar Usage · Apple Silicon)
+AgentBar v0.6.0 (formerly Codex Touch Bar Usage · Apple Silicon)
 
 Native MacBook Pro Touch Bar quota, reset-card, and token monitor for 6 AI
 coding agent harnesses:

@@ -68,6 +68,14 @@ enum TouchBarMetrics {
     static let detailCellHorizontalPadding: CGFloat = 4.0
     static let maxDetailColumns: Int = 5
 
+    // Static Effort micro-pill (detail view right summary bay, x <= 699)
+    static let effortPillHeight: CGFloat = 11.6
+    static let effortPillRadius: CGFloat = 3.2
+    static let effortPillHorizontalPadding: CGFloat = 4.5
+    static let effortPillMinWidth: CGFloat = 24.0
+    static let effortPillMaxWidth: CGFloat = 54.0
+    static let effortPillSummaryGap: CGFloat = 6.0
+
     // Dividers
     static let dividerY: CGFloat = 4.0
     static let dividerHeight: CGFloat = 22.0
@@ -101,6 +109,7 @@ enum TouchBarTypography {
     static let detailTitle: NSFont = NSFont.systemFont(ofSize: 10.0, weight: .medium)
     static let detailValue: NSFont = NSFont.monospacedDigitSystemFont(ofSize: 10.8, weight: .semibold)
     static let detailSubtitle: NSFont = NSFont.monospacedDigitSystemFont(ofSize: 9.9, weight: .medium)
+    static let effortBadge: NSFont = NSFont.monospacedSystemFont(ofSize: 8.2, weight: .semibold)
 }
 
 enum TouchBarPalette {
@@ -176,5 +185,18 @@ enum TouchBarPalette {
     static func subtitleBadgeText(for accent: HarnessAccent) -> NSColor {
         let base = accentColor(for: accent)
         return base.blended(withFraction: 0.50, of: .white) ?? primaryText
+    }
+
+    static func effortBadgeFill(for accent: HarnessAccent) -> NSColor {
+        accentColor(for: accent).withAlphaComponent(0.16)
+    }
+
+    static func effortBadgeStroke(for accent: HarnessAccent) -> NSColor {
+        accentColor(for: accent).withAlphaComponent(0.46)
+    }
+
+    static func effortBadgeText(for accent: HarnessAccent) -> NSColor {
+        let base = accentColor(for: accent)
+        return base.blended(withFraction: 0.56, of: .white) ?? primaryText
     }
 }

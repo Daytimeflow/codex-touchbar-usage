@@ -52,7 +52,13 @@ enum TouchBarPanelRenderer {
         }
 
         drawHairlineDivider(x: TouchBarMetrics.rightDividerX, color: TouchBarPalette.hairlineDivider)
-        drawSummaryColumn(row1: model.detailSummary1, row2: model.detailSummary2)
+        if let badge = normalizedEffortBadge(model.effortBadge) {
+            let layout = detailEffortBadgeLayout(badge: badge)
+            drawSummaryColumn(row1: model.detailSummary1, row2: model.detailSummary2, maxWidth: layout.summaryMaxWidth)
+            drawEffortBadge(label: layout.label, layout: layout, accent: model.accent)
+        } else {
+            drawSummaryColumn(row1: model.detailSummary1, row2: model.detailSummary2)
+        }
     }
 
     private static func drawDetailColumn(_ entry: PanelDetailEntry, x: CGFloat, width: CGFloat) {
@@ -256,10 +262,14 @@ enum TouchBarPanelRenderer {
         ).fill()
     }
 
-    private static func drawSummaryColumn(row1: String, row2: String) {
+    private static func drawSummaryColumn(
+        row1: String,
+        row2: String,
+        maxWidth: CGFloat = TouchBarMetrics.summaryWidth
+    ) {
         drawText(
             row1,
-            in: NSRect(x: TouchBarMetrics.summaryX, y: TouchBarMetrics.row1Y + 0.4, width: TouchBarMetrics.summaryWidth, height: TouchBarMetrics.rowHeight),
+            in: NSRect(x: TouchBarMetrics.summaryX, y: TouchBarMetrics.row1Y + 0.4, width: maxWidth, height: TouchBarMetrics.rowHeight),
             font: TouchBarTypography.summary,
             color: TouchBarPalette.primaryText,
             alignment: .left,
@@ -267,10 +277,98 @@ enum TouchBarPanelRenderer {
         )
         drawText(
             row2,
-            in: NSRect(x: TouchBarMetrics.summaryX, y: TouchBarMetrics.row2Y + 0.4, width: TouchBarMetrics.summaryWidth, height: TouchBarMetrics.rowHeight),
+            in: NSRect(x: TouchBarMetrics.summaryX, y: TouchBarMetrics.row2Y + 0.4, width: maxWidth, height: TouchBarMetrics.rowHeight),
             font: TouchBarTypography.summary,
             color: TouchBarPalette.primaryText,
             alignment: .left,
+            lineBreakMode: .byTruncatingTail
+        )
+    }
+
+    struct EffortBadgeLayout {
+        let label: String
+        let measuredTextWidth: CGFloat
+        let pillRect: NSRect
+        let textRect: NSRect
+        let summaryMaxWidth: CGFloat
+    }
+
+    private static func normalizedEffortBadge(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed.uppercased()
+    }
+
+    static func detailEffortBadgeLayout(badge: String) -> EffortBadgeLayout {
+        let label = badge.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let font = TouchBarTypography.effortBadge
+        let textSize = (label as NSString).size(withAttributes: [.font: font])
+        let measuredTextWidth = ceil(textSize.width)
+        let pad = TouchBarMetrics.effortPillHorizontalPadding
+        let pillWidth = min(
+            TouchBarMetrics.effortPillMaxWidth,
+            max(TouchBarMetrics.effortPillMinWidth, measuredTextWidth + pad * 2)
+        )
+        let rightEdge = TouchBarMetrics.summaryX + TouchBarMetrics.summaryWidth
+        let pillHeight = TouchBarMetrics.effortPillHeight
+        let pillY = (TouchBarMetrics.canvasSize.height - pillHeight) * 0.5
+        let pillRect = NSRect(
+            x: rightEdge - pillWidth,
+            y: pillY,
+            width: pillWidth,
+            height: pillHeight
+        )
+
+        let capCenterOffset = font.ascender - font.capHeight * 0.5
+        let textHeight = ceil(textSize.height)
+        let textY = pillRect.midY - capCenterOffset - 0.15
+        let innerPadding = min(pad, max(2.0, (pillRect.width - measuredTextWidth) * 0.5))
+        let textRect = NSRect(
+            x: pillRect.minX + innerPadding,
+            y: textY,
+            width: max(8.0, pillRect.width - innerPadding * 2),
+            height: textHeight
+        )
+        let summaryMaxWidth = max(
+            48.0,
+            pillRect.minX - TouchBarMetrics.summaryX - TouchBarMetrics.effortPillSummaryGap
+        )
+        return EffortBadgeLayout(
+            label: label,
+            measuredTextWidth: measuredTextWidth,
+            pillRect: pillRect,
+            textRect: textRect,
+            summaryMaxWidth: summaryMaxWidth
+        )
+    }
+
+    private static func drawEffortBadge(label: String, layout: EffortBadgeLayout, accent: HarnessAccent) {
+        let fillPath = NSBezierPath(
+            roundedRect: layout.pillRect,
+            xRadius: TouchBarMetrics.effortPillRadius,
+            yRadius: TouchBarMetrics.effortPillRadius
+        )
+        TouchBarPalette.effortBadgeFill(for: accent).setFill()
+        fillPath.fill()
+
+        let strokeRect = layout.pillRect.insetBy(dx: 0.375, dy: 0.375)
+        let strokeRadius = max(1.0, TouchBarMetrics.effortPillRadius - 0.375)
+        let strokePath = NSBezierPath(
+            roundedRect: strokeRect,
+            xRadius: strokeRadius,
+            yRadius: strokeRadius
+        )
+        TouchBarPalette.effortBadgeStroke(for: accent).setStroke()
+        strokePath.lineWidth = 0.75
+        strokePath.stroke()
+
+        drawText(
+            label,
+            in: layout.textRect,
+            font: TouchBarTypography.effortBadge,
+            color: TouchBarPalette.effortBadgeText(for: accent),
+            alignment: .center,
             lineBreakMode: .byTruncatingTail
         )
     }
@@ -731,11 +829,14 @@ final class UnifiedTouchBarView: NSView {
 
     private func updateAccessibility() {
         tapButton.isEnabled = !model.details.isEmpty
+        var parts = [model.title]
         if let tag = model.subtitleTag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
-            tapButton.setAccessibilityLabel("\(model.title) \(tag) 用量面板")
-        } else {
-            tapButton.setAccessibilityLabel("\(model.title) 用量面板")
+            parts.append(tag)
         }
+        if let effort = model.effortBadge?.trimmingCharacters(in: .whitespacesAndNewlines), !effort.isEmpty {
+            parts.append(effort.uppercased())
+        }
+        tapButton.setAccessibilityLabel("\(parts.joined(separator: " ")) 用量面板")
         toolTip = model.statusMessage
     }
 

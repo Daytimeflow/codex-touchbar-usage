@@ -72,9 +72,14 @@ struct MultiHarnessCoreHarness {
         try testCodexActiveSignal(root)
         try await testDSHActiveSignals(root)
         try await testClaudeSettings(root)
+        try await testNativeAntigravity(root)
+        try await testClaudeOfficialQuota(root)
+        try await testZCodeDatabase(root)
+        try testMenuBarQuota(root)
         #if COORDINATOR_TESTING
         testZCodeRouteObservation()
         #endif
+        print("AgentBar 0.6.0 fixtures: native quota parsing, retention, local quota sources, DB fallback, effort and Menu Bar preferences PASS")
         print("Multi-harness Core: config, archival, ZCode selection, DSH, OpenCode, Claude, Antigravity, legacy panels and subscription routing PASS")
     }
 
@@ -522,7 +527,9 @@ struct MultiHarnessCoreHarness {
         initial.append(try assistant(nil, uuid: "yesterday", at: yesterday, input: 3, output: 4, cacheRead: 0))
         initial.append(try line(["type": "user", "message": ["usage": ["input_tokens": 99_999]]]))
         try initial.write(to: file)
-        let store = ClaudeUsageStore(projectsRoot: projects, cacheDirectory: root)
+        let store = ClaudeUsageStore(projectsRoot: projects, cacheDirectory: root,
+            usageCacheURL: root.appendingPathComponent("fixture-claude.json"),
+            desktopCacheURL: root.appendingPathComponent("fixture-Cache_Data"))
         let first = await store.refreshLocal()
         precondition(first.todayTokens == 57 && first.yesterdayTokens == 7 && first.cumulativeTokens == 64)
         precondition(first.todayMessages == 1 && first.cacheHitRatio == 0.6)
@@ -540,7 +547,9 @@ struct MultiHarnessCoreHarness {
         precondition(streamed.todayTokens == 70 && streamed.todayMessages == 1)
         await store.flushLocalStats()
 
-        let restarted = ClaudeUsageStore(projectsRoot: projects, cacheDirectory: root)
+        let restarted = ClaudeUsageStore(projectsRoot: projects, cacheDirectory: root,
+            usageCacheURL: root.appendingPathComponent("fixture-claude.json"),
+            desktopCacheURL: root.appendingPathComponent("fixture-Cache_Data"))
         let reloaded = await restarted.refreshLocal()
         precondition(reloaded.cumulativeTokens == 77)
         let oversized = try line(["type": "user", "padding": String(repeating: "x", count: 3 * 1024 * 1024)])
@@ -563,7 +572,9 @@ struct MultiHarnessCoreHarness {
         precondition(!done && finished.statsReady && finished.toPanelModel().health == .live)
         precondition(finished.cumulativeTokens == 82 && finished.todayMessages == 2)
 
-        let fresh = ClaudeUsageStore(projectsRoot: projects, cacheDirectory: root.appendingPathComponent("fresh"))
+        let fresh = ClaudeUsageStore(projectsRoot: projects, cacheDirectory: root.appendingPathComponent("fresh"),
+            usageCacheURL: root.appendingPathComponent("fixture-claude.json"),
+            desktopCacheURL: root.appendingPathComponent("fixture-Cache_Data"))
         let freshPartial = await fresh.refreshLocal()
         precondition(!freshPartial.statsReady && freshPartial.fetchedAt == nil)
         let freshComplete = await fresh.refreshLocal()
@@ -806,6 +817,28 @@ struct MultiHarnessCoreHarness {
         let fallbackStore = AntigravityUsageStore(cockpitHome: cockpit, brainRoot: fallbackBrain, cacheDirectory: cache)
         let transcriptFallback = await fallbackStore.refreshLocal()
         precondition(transcriptFallback.activeSignal?.modelID == "gemini-fallback" && transcriptFallback.cumulativeTokens == 22)
+
+        let chunk = Data(repeating: 32, count: 2 * 1024 * 1024)
+        let initialSize = try Data(contentsOf: fallbackMain).count
+        for _ in 0..<5 {
+            try append(chunk, to: fallbackMain)
+            await fallbackStore.logsChanged([fallbackMain.path])
+            let partial = await fallbackStore.refreshLocal()
+            precondition(partial.statsReady && partial.cumulativeTokens == 22)
+        }
+        await fallbackStore.flushLocalStats()
+        let persisted = try JSONSerialization.jsonObject(with: Data(contentsOf: cacheFile)) as! JSONObject
+        let cursors = persisted["files"] as! [String: JSONObject]
+        let skippedOffset = initialSize + 5 * chunk.count
+        precondition(cursors.values.contains {
+            $0["skippingOversizedLine"] as? Bool == true && $0["offset"] as? Int == skippedOffset
+        }, "oversized unterminated bytes must be discarded and their offset committed")
+        try append(line(planner(10_000, model: "gemini-oversized-suffix")), to: fallbackMain)
+        try append(line(planner(2, date: today.addingTimeInterval(1), model: "gemini-after-oversized")), to: fallbackMain)
+        let afterRestart = AntigravityUsageStore(cockpitHome: cockpit, brainRoot: fallbackBrain, cacheDirectory: cache)
+        let recovered = await afterRestart.refreshLocal()
+        precondition(recovered.statsReady && recovered.cumulativeTokens == 34)
+        precondition(recovered.latestModel == "gemini-after-oversized")
     }
 
     static func setModified(_ url: URL, seconds: Int) throws {
@@ -845,7 +878,9 @@ struct MultiHarnessCoreHarness {
                 let route = SubscriptionRouter.resolve(
                     ActiveModelSignal(harness: harness, providerID: provider, modelID: model,
                                       baseURLHost: host, source: "fixture"))
-                precondition(route.pool == pool && route.subscriptionTag == tag, "routing matrix failed for \(harness)")
+                let officialClaude = harness == .claude && (host == nil || host == "api.anthropic.com")
+                precondition(route.pool == (officialClaude ? .claudeOfficial : pool)
+                    && route.subscriptionTag == (officialClaude ? nil : tag), "routing matrix failed for \(harness)")
             }
         }
         for (provider, model, host, _, _) in matrix {
@@ -875,7 +910,7 @@ struct MultiHarnessCoreHarness {
         func panel(_ harness: HarnessID, _ provider: String, model: String = "gpt-fixture") -> TouchBarPanelModel {
             SubscriptionPanelComposer.compose(
                 harness: harness, signal: ActiveModelSignal(harness: harness, providerID: provider, modelID: model,
-                                                            source: "fixture"),
+                    baseURLHost: harness == .claude ? "proxy.example.test" : nil, source: "fixture"),
                 pools: pools, now: now).model
         }
         let go = panel(.opencode, "go")
@@ -964,10 +999,15 @@ struct MultiHarnessCoreHarness {
         let log = home.appendingPathComponent("sessions/rollout.jsonl")
         try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
         let meta = try line(["type": "session_meta", "payload": ["model_provider": "openai"]])
-        let turn = try line(["type": "turn_context", "payload": ["model": "gpt-fixture"]])
+        let turn = try line(["type": "turn_context", "payload": ["model": "gpt-fixture", "service_tier": "fast",
+            "collaboration_mode": ["settings": ["reasoning_effort": "xhigh"]]]])
         try (meta + turn).write(to: log)
         let signal = ActiveModelSignal.latestCodexSession(codexHome: home)
         precondition(signal?.providerID == "openai" && signal?.modelID == "gpt-fixture")
+        precondition(signal?.effort == "xhigh" && signal?.speedMode == "fast" && signal?.evidence == .sessionHistory)
+        let applied = try line(["type": "event_msg", "payload": ["type": "thread_settings_applied", "effort": "max"]])
+        try append(applied, to: log)
+        precondition(ActiveModelSignal.latestCodexSession(codexHome: home)?.effort == "max")
     }
 
     static func testDSHActiveSignals(_ root: URL) async throws {
@@ -987,6 +1027,7 @@ struct MultiHarnessCoreHarness {
               config:
                 provider: 'opencode-go'
                 model: "model-go" # comment
+                reasoningEffort: High
             - id: next-plugin
               config:
                 provider: should-not-match
@@ -999,6 +1040,8 @@ struct MultiHarnessCoreHarness {
             precondition(SubscriptionRouter.resolve(snapshot.activeSignal).pool == pool)
         }
         await expect(.opencodeGo, source: "cordis-patch")
+        let configured = await store.cachedSnapshot()
+        precondition(configured.activeSignal?.effort == "high" && configured.activeSignal?.evidence == .configured)
         let request = try line(["at": (now - 15) * 1_000, "provider": "dsh-codex-subscription", "model": "gpt-fixture"])
         try (Data(repeating: 32, count: 32_768) + Data([10]) + request + Data("invalid\n\n".utf8)).write(to: requests)
         await expect(.codexOfficial, source: "requests-jsonl")
@@ -1051,7 +1094,9 @@ struct MultiHarnessCoreHarness {
         try line(["type": "assistant", "uuid": "assistant", "timestamp": ISO8601DateFormatter().string(from: date),
                   "message": ["model": "claude-sonnet-fixture", "usage": ["input_tokens": 8]]]).write(to: transcript)
         let secrets = ["SECRET_AUTH_FIXTURE", "SECRET_KEY_FIXTURE", "PRIVATE_USER", "PRIVATE_PATH", "PRIVATE_QUERY", "PRIVATE_OTHER"]
-        let store = ClaudeUsageStore(projectsRoot: projects, cacheDirectory: home, settingsURL: settings)
+        let store = ClaudeUsageStore(projectsRoot: projects, cacheDirectory: home, settingsURL: settings,
+            usageCacheURL: home.appendingPathComponent("fixture-claude.json"),
+            desktopCacheURL: home.appendingPathComponent("fixture-Cache_Data"))
         let hosts: [(String, SubscriptionPool)] = [("open.bigmodel.cn", .glmCodingPlan),
                                                     ("opencode.ai", .opencodeGo), ("api.deepseek.com", .payAsYouGo)]
         for (host, pool) in hosts {
@@ -1117,5 +1162,230 @@ struct MultiHarnessCoreHarness {
         zcode.provider = .unknown
         let unknown = zcode.toPanelModel(lastKnownProvider: .commandCode)
         precondition(unknown.title == "ZCode" && unknown.summaryRow2 == "累计 89" && unknown.details.count == 3)
+    }
+}
+
+extension MultiHarnessCoreHarness {
+    static func testNativeAntigravity(_ root: URL) async throws {
+        precondition(AntigravityUsageStore.quotaRPCRequests.elementsEqual([
+            ("RetrieveUserQuotaSummary", #"{"forceRefresh":true}"#),
+            ("RetrieveUserQuotaSummary", #"{"forceRefresh":false}"#),
+            ("GetUserStatus", #"{"metadata":{"ideName":"antigravity"}}"#)
+        ], by: ==), "RPC must request fresh quota before trying cached quota and user status")
+
+        let daemonRoot = root.appendingPathComponent("native/daemon")
+        let hub = daemonRoot.appendingPathComponent("hub_fixture.json")
+        let ls = daemonRoot.appendingPathComponent("ls_fixture.json")
+        let pid = ProcessInfo.processInfo.processIdentifier
+        try write(["pid": pid, "httpPort": 3456, "csrfToken": "fixture-only"], to: hub)
+        try write(["pid": pid, "httpsPort": 4567, "csrfToken": "fixture-only"], to: ls)
+        try write(["pid": Int32.max, "httpPort": 3456, "csrfToken": "fixture-only"],
+                  to: daemonRoot.appendingPathComponent("hub_dead.json"))
+        try setModified(hub, seconds: 100)
+        try setModified(ls, seconds: 101)
+        precondition(AntigravityUsageStore.newestDaemon(in: [daemonRoot])?.httpsPort == 4567)
+        try setModified(hub, seconds: 102)
+        precondition(AntigravityUsageStore.newestDaemon(in: [daemonRoot])?.httpPort == 3456)
+        let input = Data(#"{"command":{"data":{"groups":[{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.75},{"bucketId":"3p-weekly","remainingFraction":0.5,"resetTime":"2026-01-01T00:20:20Z"}]}]}}}"#.utf8)
+        let now = zcodeISOSeconds("2026-01-01T00:00:00Z")!
+        let parsed = AntigravityUsageStore.parseNativeQuota(input, source: "agy-cli", now: now)!
+        precondition(parsed.buckets[.gemini5h]?.usedPercent == 25 && parsed.buckets[.thirdPartyWeekly]?.usedPercent == 50)
+        let rpcSummary = Data("""
+            {"response":{"groups":[{"buckets":[
+                {"bucketId":"gemini-5h","remainingFraction":0.75,"resetTime":"2026-01-01T00:20:20Z"},
+                {"bucketId":"gemini-weekly","remainingFraction":0.62,"resetTime":"2026-12-08T09:50:14Z"},
+                {"bucketId":"3p-5h","remainingFraction":1,"resetTime":"1970-01-01T00:00:00Z"},
+                {"bucketId":"3p-weekly","remainingFraction":0.5,"resetTime":"2026-12-08T09:50:14Z"}
+            ]}]}}
+            """.utf8)
+        let rpcBuckets = AntigravityUsageStore.parseNativeQuota(rpcSummary, source: "agy-rpc", now: now)?
+            .unexpired(at: now)?.buckets
+        precondition(rpcBuckets?.count == 4 && rpcBuckets?[.thirdParty5h]?.usedPercent == 0
+                     && rpcBuckets?[.thirdParty5h]?.resetsAt == nil, "RPC must retain all four buckets at epoch zero")
+
+        let cliSummary = Data("""
+            {"command":{"data":{"groups":[{"buckets":[
+                {"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"2026-01-01T00:20:20Z"},
+                {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.61,"reset_time":"2026-12-08T09:50:14Z"},
+                {"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},
+                {"id":"3p-weekly","window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-08T09:50:14Z"}
+            ]}]}}}
+            """.utf8)
+        let cliBuckets = AntigravityUsageStore.parseNativeQuota(cliSummary, source: "agy-cli", now: now)?.buckets
+        let weeklyReset = zcodeISOSeconds("2026-12-08T09:50:14Z")!
+        precondition(cliBuckets == [
+            .gemini5h: ZCodeQuota(usedPercent: 25, resetsAt: now + 1220),
+            .geminiWeekly: ZCodeQuota(usedPercent: 39, resetsAt: weeklyReset),
+            .thirdParty5h: ZCodeQuota(usedPercent: 0, resetsAt: nil),
+            .thirdPartyWeekly: ZCodeQuota(usedPercent: 50, resetsAt: weeklyReset)
+        ], "CLI must parse snake_case fields for all four buckets")
+
+        let rpc = Data(#"{"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[{"label":"Gemini Pro","quotaInfo":{"remainingFraction":0.5,"resetTime":"2026-01-01T00:20:20Z"}},{"label":"Orchestrator (Neon)","quotaInfo":{"remainingFraction":0.25,"window":"weekly","resetTime":"1970-01-01T00:00:00Z"}}]}}}"#.utf8)
+        let partial = AntigravityUsageStore.parseNativeQuota(rpc, source: "agy-cli", now: now + 1201)!
+        precondition(partial.buckets[.geminiWeekly]?.resetsAt == nil)
+
+        let store = AntigravityUsageStore(cockpitHome: root.appendingPathComponent("native/no-cockpit"),
+                                        brainRoot: root.appendingPathComponent("native/no-brain"),
+                                        cacheDirectory: root, daemonDirectories: [])
+        let cli = await store.refreshNativeQuotas(clock: { (now, 100) }, readCLI: { parsed })
+        precondition(cli.thirdPartyWeekly != nil && cli.quotaUpdatedAt == now)
+        let retained = await store.refreshNativeQuotas(clock: { (now + 1201, 1301) }, readCLI: { partial })
+        precondition(retained.gemini5h?.usedPercent == 50 && retained.thirdPartyWeekly?.usedPercent == 50)
+        precondition(retained.quotaUpdatedAt == now && retained.toPanelModel(now: now + 1201).statusMessage == "配额缓存较旧")
+        let throttled = await store.refreshNativeQuotas(clock: { (now + 1220, 1320) }, readCLI: {
+            preconditionFailure("CLI must stay throttled at the reset boundary")
+        })
+        precondition(throttled.thirdPartyWeekly == nil && throttled.gemini5h == nil)
+        precondition(throttled.geminiWeekly?.usedPercent == 75 && throttled.quotaUpdatedAt == now + 1201)
+        precondition(throttled.quotaSource == "agy-cli")
+        for (suffix, effort) in [("high", "high"), ("xhigh", "xhigh"), ("max", "max"), ("extra-low", "low"), ("extra", "xhigh")] {
+            precondition(AntigravityUsageStore.modelEffort("gemini-pro-" + suffix) == effort)
+        }
+    }
+
+    static func testClaudeOfficialQuota(_ root: URL) async throws {
+        let home = root.appendingPathComponent("claude-official")
+        let log = home.appendingPathComponent("projects/log.jsonl")
+        let code = home.appendingPathComponent(".claude.json")
+        let desktop = home.appendingPathComponent("Cache_Data")
+        try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let now = Int(Date().timeIntervalSince1970)
+        func time(_ seconds: Int) -> String {
+            ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Double(seconds)))
+        }
+        let reset = time(now + 3600)
+        let accepted = try line(["type": "assistant", "uuid": "a", "timestamp": time(now), "perTurnEffort": "HIGH",
+            "effort": "low", "message": ["model": "claude-sonnet", "usage": ["input_tokens": 11, "speed": "fast"]]])
+        let synthetic = try line(["type": "assistant", "uuid": "b", "timestamp": time(now + 1),
+            "message": ["model": "<synthetic>", "usage": ["input_tokens": 999]]])
+        try (accepted + synthetic).write(to: log)
+        func writeCode(account: String, fetchedAt: Int = now - 20) throws {
+            try write(["oauthAccount": ["accountUuid": "account-a", "accessToken": "SECRET_FIXTURE"],
+                "cachedUsageUtilization": ["accountUuid": account, "fetchedAtMs": fetchedAt * 1000,
+                "utilization": ["five_hour": ["utilization": 20, "resets_at": reset],
+                                "seven_day": ["utilization": 33, "resets_at": reset],
+                                "seven_day_opus": ["utilization": 44, "resets_at": reset]]]], to: code)
+        }
+        func simpleCache(key: String, body: Data, status: String, file: String, modified: Int) throws {
+            func le<T: FixedWidthInteger>(_ value: T) -> Data {
+                var copy = value.littleEndian
+                return withUnsafeBytes(of: &copy) { Data($0) }
+            }
+            func eof(_ streamSize: Int) -> Data {
+                le(UInt64(0xf4fa6f45970d41d8)) + Data(count: 8) + le(UInt32(streamSize)) + Data(count: 4)
+            }
+            let keyBytes = Data(key.utf8)
+            let header = le(UInt64(0xfcfb6d1ba7725c30)) + le(UInt32(9)) + le(UInt32(keyBytes.count)) + Data(count: 8)
+            let metadata = Data(("HTTP/1.1 " + status + "\0").utf8)
+            let path = desktop.appendingPathComponent(file)
+            try (header + keyBytes + body + eof(0) + metadata + eof(metadata.count)).write(to: path)
+            try setModified(path, seconds: modified)
+        }
+        let key = "https://claude.ai/api/organizations/desktop-account/usage"
+        let plain = Data(#"{"five_hour":{"utilization":41}}"#.utf8)
+        let gzip = Data(base64Encoded: "H4sIAAAAAAAC/6tWSsssS43PyC8tUrJSqFYqLcnMyaxKLMnMzwPyTQxqawElS+OEIgAAAA==")!
+        let invalid = Data(#"{"five_hour":{"utilization":100}}"#.utf8)
+        try simpleCache(key: "1/0/" + key, body: plain, status: "200 OK", file: "plain_0", modified: now - 15)
+        try simpleCache(key: "1/0/" + key, body: gzip, status: "200 OK", file: "usage_0", modified: now - 10)
+        try simpleCache(key: key + "?leaky=1", body: invalid,
+                        status: "200 OK", file: "badkey_0", modified: now - 1)
+        try simpleCache(key: key, body: invalid,
+                        status: "401 Unauthorized", file: "badstatus_0", modified: now - 1)
+        try writeCode(account: "account-a")
+        let store = ClaudeUsageStore(projectsRoot: log.deletingLastPathComponent(), cacheDirectory: home,
+                                     usageCacheURL: code, desktopCacheURL: desktop)
+        let snapshot = await store.refreshLocal()
+        precondition(snapshot.fiveHour?.usedPercent == 40 && snapshot.sevenDay == nil && snapshot.sevenDayOpus == nil)
+        precondition(snapshot.quotaSource == "claude-desktop-cache" && snapshot.quotaUpdatedAt == now - 10)
+        precondition(snapshot.cumulativeTokens == 11)
+        precondition(snapshot.activeSignal?.effort == "high" && snapshot.activeSignal?.speedMode == "fast")
+        let official = SubscriptionPanelComposer.compose(harness: .claude, signal: snapshot.activeSignal,
+                                                         pools: SubscriptionPoolSnapshots(claude: snapshot))
+        precondition(official.route.pool == .claudeOfficial && official.model.row1 == .quota("5小时", snapshot.fiveHour))
+        precondition(official.model.subtitleTag == nil && official.model.accent == .claudeTerracotta)
+        precondition(official.model.effortBadge == "high" && official.model.evidenceLabel == "会话历史")
+        try writeCode(account: "account-a", fetchedAt: now)
+        let newerCode = await store.refreshLocal()
+        precondition(newerCode.fiveHour?.usedPercent == 20 && newerCode.sevenDay?.usedPercent == 33)
+        precondition(newerCode.sevenDayOpus?.usedPercent == 44)
+        precondition(newerCode.quotaSource == "claude-code-cache" && newerCode.quotaUpdatedAt == now)
+        try writeCode(account: "another-account", fetchedAt: now)
+        let mismatch = await store.refreshLocal()
+        precondition(mismatch.sevenDay == nil && mismatch.quotaSource == "claude-desktop-cache")
+        let fallback = SubscriptionPanelComposer.compose(harness: .claude, signal: nil, pools: SubscriptionPoolSnapshots())
+        precondition(fallback.route.pool == .claudeOfficial)
+        guard case .metricBar(label: "今日", _, _, _) = fallback.model.row1,
+              case .metricBar(label: "模型", _, _, _) = fallback.model.row2 else {
+            preconditionFailure("Claude official must fall back to local metrics")
+        }
+    }
+
+    static func testZCodeDatabase(_ root: URL) async throws {
+        let home = root.appendingPathComponent("zcode-db")
+        let path = home.appendingPathComponent("cli/db/db.sqlite")
+        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        do {
+            var db: OpaquePointer?
+            precondition(sqlite3_open(path.path, &db) == SQLITE_OK)
+            defer { sqlite3_close(db) }
+            let sql = """
+                CREATE TABLE model_usage(provider_id, model_id, variant, started_at, completed_at, query_source);
+                INSERT INTO model_usage VALUES
+                    ('go', 'gemini-fixture', 'XHIGH', 1700000000000, NULL, NULL),
+                    ('glm', 'fixture', NULL, 1700000000100, NULL, 'compact'),
+                    ('glm', 'fixture', NULL, 1700000000200, NULL, 'session_title'),
+                    ('glm', 'fixture', NULL, 1700000000300, NULL, 'goal_completion_verification');
+                """
+            precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        }
+        let store = ZCodeUsageStore(zcodeHome: home, cacheDirectory: home)
+        let signal = await store.dbSignal
+        precondition(signal?.providerID == "go" && signal?.modelID == "gemini-fixture" && signal?.observedAt == 1_700_000_000)
+        precondition(signal?.evidence == .recentRequest && signal?.effort == "xhigh" && signal?.source == "zcode-db")
+        precondition(SubscriptionRouter.resolve(signal).pool == .opencodeGo)
+    }
+
+    static func testMenuBarQuota(_ root: URL) throws {
+        let url = root.appendingPathComponent("v060/config.json")
+        try write(["enabledHarnesses": ["claude"], "refreshIntervalSeconds": 72,
+                   "futureSetting": ["nested": [1, 2]],
+                   "customAppMatchers": ["claude": ["Test"], "futureHarness": ["bundleID": "dev.future"]]], to: url)
+        var config = HarnessConfig.load(from: url, environment: ["CODEX_TOUCHBAR_TARGET_APPS": "Legacy"])
+        precondition(config.showMenuBarQuota && config.menuBarQuotaMode == .remaining)
+        config.showMenuBarQuota = false
+        config.menuBarQuotaMode = .used
+        try config.save(to: url)
+        let saved = HarnessConfig.load(from: url, environment: [:])
+        precondition(!saved.showMenuBarQuota && saved.menuBarQuotaMode == .used)
+        precondition(saved.enabledHarnesses == [.claude] && saved.refreshIntervalSeconds == 72)
+        precondition(saved.customAppMatchers == [.claude: ["Test"]])
+        let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! JSONObject
+        precondition(raw["futureSetting"] as? [String: [Int]] == ["nested": [1, 2]])
+        let matchers = raw["customAppMatchers"] as? JSONObject
+        precondition(matchers?["futureHarness"] as? [String: String] == ["bundleID": "dev.future"])
+        try HarnessConfig(customAppMatchers: [.claude: ["Updated"]]).save(to: url)
+        let updated = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! JSONObject
+        let updatedMatchers = updated["customAppMatchers"] as? JSONObject
+        precondition(updatedMatchers?["claude"] as? [String] == ["Updated"])
+        precondition(updatedMatchers?["futureHarness"] as? [String: String] == ["bundleID": "dev.future"])
+        for invalid in [Data("{invalid".utf8), Data("[]".utf8)] {
+            try invalid.write(to: url)
+            do {
+                try config.save(to: url)
+                preconditionFailure("save must reject an invalid existing config")
+            } catch {
+                let preserved = try Data(contentsOf: url)
+                precondition(preserved == invalid)
+            }
+        }
+        let panel = TouchBarPanelModel(harness: .antigravity, title: "AGY", accent: .antigravityIndigo,
+            row1: .quotaBar(label: "5h", usedPercent: 37, resetsAt: nil),
+            row2: .quotaBar(label: "1周", usedPercent: 95, resetsAt: nil),
+            summaryRow1: "", summaryRow2: "", detailSummary1: "", detailSummary2: "", health: .live,
+            updatedAt: Int(Date().timeIntervalSince1970) - 3601)
+        let remaining = panel.menuBarQuotaSummary(mode: .remaining)
+        precondition(remaining?.text == "AGY 63%·5%" && remaining?.isCritical == true && remaining?.isStale == true)
+        precondition(panel.menuBarQuotaSummary(mode: .used)?.text == "AGY 37%·95%")
     }
 }

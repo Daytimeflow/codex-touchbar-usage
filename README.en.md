@@ -23,7 +23,7 @@
 
 - **Zero-Latency Focus Switching** — Driven by `NSWorkspace` notifications (~0.03 ms): presents the active agent's Touch Bar panel immediately, restores the macOS Control Strip on leave, and performs zero background polling while hidden.
 - **Model-Aware Subscription Routing (v0.5.0)** — Decouples the harness from the quota pool: switch models or custom endpoints in DSH, Antigravity, Claude Code, OpenCode, or ZCode, and the left bars automatically switch to the real subscription pool while the right side stays anchored to the app's own tokens/cost.
-- **Native OLED UI & Strict Read-Only Privacy** — Pure Swift + AppKit (no Electron), tap any panel to expand a 5-column breakdown, and control Auto-Follow or Lock Harness from the menu bar. Never logs prompts, API keys, or credentials.
+- **Live Menu Bar Quota + Native OLED UI (v0.6.0)** — Pure Swift + AppKit (`0.0%` idle CPU) with an optional compact quota readout directly in the macOS Menu Bar (remaining/used toggle — great even without a Touch Bar or in clamshell mode), tap-to-expand 5-column details with static `Effort` badges, and strict read-only privacy.
 
 ## Supported Harnesses
 
@@ -32,7 +32,7 @@
 | **Codex** (`ChatGPT / WebCodex`) | Official Weekly Quota · Reset Cards · Account Tokens | `Codex Official` |
 | **Antigravity** (`AGY`) | Gemini 5h / Weekly Quota · Local Tokens | Gemini → `Gem` · 3rd-party models → `3P` |
 | **DeepSeek Harness** (`DSH`) | Cost Ledger · Live Model Telemetry | GPT → `Codex` · Go / GOAT / GLM → matching pool · API → Balance view |
-| **Claude Code** (`Claude`) | Local Tokens · Cache Hit Ratio | Auto-routes custom endpoints to `GLM` / `Go` / `GOAT` / `Codex` / `API` |
+| **Claude Code** (`Claude`) | Official 5h / Weekly Quota (fallback Local Tokens) | Auto-routes to `Claude Official` / `GLM` / `Go` / `GOAT` / `Codex` / `API` |
 | **OpenCode** (`OpenC`) | OpenCode Go 5h / Monthly · Weekly Remaining | Cross-subscription routing by active model |
 | **ZCode** (`ZCode`) | GLM / Go / GOAT Quotas · Local Rollout Stats | Read-only Accessibility follows visible model picker pre-send |
 
@@ -50,7 +50,7 @@ brew install --cask daytimeflow/tap/codex-touchbar-usage
 
 **GitHub Release (Apple Silicon)**
 
-Download `CodexTouchBarUsage-v0.5.1-arm64.zip` and its `.sha256` from [Releases (v0.5.1)](https://github.com/Daytimeflow/AgentBar/releases/latest), verify the checksum, unzip, and run `./install.sh`.
+Download `CodexTouchBarUsage-v0.6.0-arm64.zip` and its `.sha256` from [Releases (v0.6.0)](https://github.com/Daytimeflow/AgentBar/releases/latest), verify the checksum, unzip, and run `./install.sh`.
 
 **Install from Source**
 

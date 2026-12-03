@@ -108,8 +108,13 @@ private struct HarnessDiagnostic: Encodable {
     let activeModel: String?
     let subscriptionPool: SubscriptionPool
     let subscriptionLabel: String
+    let effort: String?
+    let evidence: SignalEvidence?
+    let menuBarQuotaText: String?
+    let quotaSource: String?
 
-    init(_ panel: TouchBarPanelModel, signal: ActiveModelSignal?, route: SubscriptionRoute) {
+    init(_ panel: TouchBarPanelModel, signal: ActiveModelSignal?, route: SubscriptionRoute,
+         config: HarnessConfig, quotaSource: String?) {
         title = panel.title
         health = panel.health
         summaryRow1 = panel.summaryRow1
@@ -118,10 +123,16 @@ private struct HarnessDiagnostic: Encodable {
         activeModel = signal?.modelID
         subscriptionPool = route.pool
         subscriptionLabel = route.subscriptionLabel
+        effort = signal?.effort
+        evidence = signal?.evidence
+        let quota = panel.menuBarQuotaSummary(mode: config.menuBarQuotaMode)
+        menuBarQuotaText = config.showMenuBarQuota ? quota?.text : nil
+        self.quotaSource = quota == nil ? nil : quotaSource
     }
 
     private enum CodingKeys: String, CodingKey {
         case title, health, summaryRow1, summaryRow2, updatedAt, activeModel, subscriptionPool, subscriptionLabel
+        case effort, evidence, menuBarQuotaText, quotaSource
     }
 
     func encode(to encoder: Encoder) throws {
@@ -134,6 +145,10 @@ private struct HarnessDiagnostic: Encodable {
         try container.encode(activeModel, forKey: .activeModel)
         try container.encode(subscriptionPool, forKey: .subscriptionPool)
         try container.encode(subscriptionLabel, forKey: .subscriptionLabel)
+        try container.encode(effort, forKey: .effort)
+        try container.encode(evidence, forKey: .evidence)
+        try container.encode(menuBarQuotaText, forKey: .menuBarQuotaText)
+        try container.encode(quotaSource, forKey: .quotaSource)
     }
 }
 
@@ -195,12 +210,12 @@ if arguments.contains("--claude-once-json") {
 if arguments.contains("--antigravity-once-json") {
     try await withDiagnosticCache(["antigravity-stats-cache.json"], from: diagnosticsCache) { cache in
         let store = AntigravityUsageStore(cacheDirectory: cache)
-        var snapshot = await store.refreshLocal()
+        _ = await store.refreshLocal()
         for _ in 1..<64 {
             guard await store.hasPendingWork else { break }
-            snapshot = await store.refreshLocal()
+            _ = await store.refreshLocal()
         }
-        try printDiagnostic(snapshot)
+        try printDiagnostic(await store.refreshNativeQuotas())
     }
     exit(0)
 }
@@ -216,7 +231,8 @@ if arguments.contains("--harnesses-json") {
         let codexStore = UsageStore(configuration: readOnlyConfiguration)
         let codex = cachedCodexUsage(from: codexStore, cacheFile: configuration.cacheFile)
             ?? codexStore.resolveLocalTokenUsage()
-        let zcode = await ZCodeUsageStore().cachedSnapshot()
+        let zcodeStore = ZCodeUsageStore()
+        let zcode = await zcodeStore.cachedSnapshot()
         let dsh = await DSHUsageStore().refreshLocal()
         let opencode = await OpenCodeUsageStore(cacheDirectory: cache).refreshLocal()
         let claude = await claudeDiagnostic(store: ClaudeUsageStore(cacheDirectory: cache), maxPasses: 64)
@@ -226,6 +242,7 @@ if arguments.contains("--harnesses-json") {
             guard await agyStore.hasPendingWork else { break }
             antigravity = await agyStore.refreshLocal()
         }
+        antigravity = await agyStore.refreshNativeQuotas()
         var zcodeSignal: ActiveModelSignal?
         if AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "dev.zcode.app" {
             var delivered = false
@@ -238,6 +255,7 @@ if arguments.contains("--harnesses-json") {
             while !delivered, Date() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
             monitor.stop()
         }
+        if zcodeSignal == nil { zcodeSignal = await zcodeStore.dbSignal }
         let signals: [HarnessID: ActiveModelSignal] = [
             .codex: ActiveModelSignal.latestCodexSession(codexHome: configuration.codexHome),
             .zcode: zcodeSignal,
@@ -252,7 +270,16 @@ if arguments.contains("--harnesses-json") {
             let signal = signals[harness]
             let result = SubscriptionPanelComposer.compose(harness: harness, signal: signal, pools: pools,
                                                            codexHealthOverride: harness == .codex ? .stale : nil)
-            return (harness.rawValue, HarnessDiagnostic(result.model, signal: signal, route: result.route))
+            let quotaSource: String?
+            switch result.route.pool {
+            case .codexOfficial: quotaSource = codex.source
+            case .claudeOfficial: quotaSource = claude.quotaSource
+            case .antigravityGemini, .antigravityThirdParty: quotaSource = antigravity.quotaSource
+            case .opencodeGo, .commandCodeGOAT, .glmCodingPlan: quotaSource = result.route.pool.rawValue
+            case .unknown, .payAsYouGo: quotaSource = nil
+            }
+            return (harness.rawValue, HarnessDiagnostic(result.model, signal: signal, route: result.route,
+                                                         config: config, quotaSource: quotaSource))
         }
         try printDiagnostic(HarnessDiagnostics(
             enabledHarnesses: config.enabledHarnesses,

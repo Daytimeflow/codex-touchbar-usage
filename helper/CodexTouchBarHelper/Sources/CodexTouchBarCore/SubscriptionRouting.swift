@@ -1,7 +1,9 @@
 import Foundation
+import SQLite3
 
 public enum SubscriptionPool: String, Codable, CaseIterable, Equatable, Hashable {
     case codexOfficial
+    case claudeOfficial
     case antigravityGemini
     case antigravityThirdParty
     case opencodeGo
@@ -11,6 +13,22 @@ public enum SubscriptionPool: String, Codable, CaseIterable, Equatable, Hashable
     case unknown
 }
 
+public enum SignalEvidence: String, Codable, Equatable {
+    case liveUI
+    case configured
+    case recentRequest
+    case sessionHistory
+
+    var label: String {
+        switch self {
+        case .liveUI: return "实时选择"
+        case .configured: return "配置"
+        case .recentRequest: return "最近请求"
+        case .sessionHistory: return "会话历史"
+        }
+    }
+}
+
 public struct ActiveModelSignal: Codable, Equatable {
     public let harness: HarnessID
     public let providerID: String?
@@ -18,15 +36,41 @@ public struct ActiveModelSignal: Codable, Equatable {
     public let baseURLHost: String?
     public let source: String
     public let observedAt: Int?
+    public let evidence: SignalEvidence
+    public let effort: String?
+    public let speedMode: String?
 
     public init(harness: HarnessID, providerID: String? = nil, modelID: String? = nil,
-                baseURLHost: String? = nil, source: String, observedAt: Int? = nil) {
+                baseURLHost: String? = nil, source: String, observedAt: Int? = nil,
+                evidence: SignalEvidence = .recentRequest, effort: String? = nil, speedMode: String? = nil) {
         self.harness = harness
         self.providerID = providerID
         self.modelID = modelID
         self.baseURLHost = baseURLHost
         self.source = source
         self.observedAt = observedAt
+        self.evidence = source == "opencode-state" ? .configured : evidence
+        self.effort = Self.normalizedEffort(effort)
+        self.speedMode = speedMode?.lowercased() == "fast" ? "fast" : nil
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(harness: try values.decode(HarnessID.self, forKey: .harness),
+                  providerID: try values.decodeIfPresent(String.self, forKey: .providerID),
+                  modelID: try values.decodeIfPresent(String.self, forKey: .modelID),
+                  baseURLHost: try values.decodeIfPresent(String.self, forKey: .baseURLHost),
+                  source: try values.decode(String.self, forKey: .source),
+                  observedAt: try values.decodeIfPresent(Int.self, forKey: .observedAt),
+                  evidence: try values.decodeIfPresent(SignalEvidence.self, forKey: .evidence) ?? .recentRequest,
+                  effort: try values.decodeIfPresent(String.self, forKey: .effort),
+                  speedMode: try values.decodeIfPresent(String.self, forKey: .speedMode))
+    }
+
+    static func normalizedEffort(_ value: String?) -> String? {
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              ["low", "medium", "high", "xhigh", "max", "ultra"].contains(value) else { return nil }
+        return value
     }
 
     // Logs and settings can contain arbitrary strings. Surface identifiers only.
@@ -54,26 +98,48 @@ public struct ActiveModelSignal: Codable, Equatable {
         let metadata = first?["payload"] as? JSONObject
         let provider = identifier(stringValue(metadata?["model_provider"]))
         let limit: UInt64 = 2 * 1_024 * 1_024
-        var recent: String?
+        var recent: CodexSelection?
         if let size = try? handle.seekToEnd(), (try? handle.seek(toOffset: size > limit ? size - limit : 0)) != nil,
            let tail = try? handle.read(upToCount: Int(limit)) {
-            recent = recentCodexModel(in: tail)
+            recent = recentCodexSelection(in: tail)
         }
-        let model = recent ?? recentCodexModel(in: head) ?? identifier(stringValue(metadata?["model"]))
+        let headSelection = recentCodexSelection(in: head)
+        let model = recent?.model ?? headSelection?.model ?? identifier(stringValue(metadata?["model"]))
         guard model != nil || provider != nil else { return nil }
         return ActiveModelSignal(harness: .codex, providerID: provider, modelID: model, source: "codex-session",
-                                 observedAt: Int(modificationDate(for: url).timeIntervalSince1970))
+                                 observedAt: Int(modificationDate(for: url).timeIntervalSince1970),
+                                 evidence: .sessionHistory, effort: recent?.effort ?? headSelection?.effort,
+                                 speedMode: recent?.tier ?? headSelection?.tier)
     }
 
-    private static func recentCodexModel(in data: Data) -> String? {
-        let marker = Data(#""turn_context""#.utf8)
-        for line in data.split(separator: 10).reversed() where line.range(of: marker) != nil {
+    private struct CodexSelection {
+        var model: String?
+        var effort: String?
+        var tier: String?
+        var hasTurn = false
+    }
+
+    private static func recentCodexSelection(in data: Data) -> CodexSelection? {
+        let markers = ["turn_context", "thread_settings_applied"].map { Data($0.utf8) }
+        var selection = CodexSelection()
+        for line in data.split(separator: 10).reversed() where markers.contains(where: { line.range(of: $0) != nil }) {
             guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? JSONObject,
-                  event["type"] as? String == "turn_context", let context = event["payload"] as? JSONObject,
-                  let model = identifier(stringValue(context["model"])) else { continue }
-            return model
+                  let payload = event["payload"] as? JSONObject else { continue }
+            let isTurn = event["type"] as? String == "turn_context"
+            if isTurn && selection.hasTurn { break }
+            guard isTurn || event["type"] as? String == "thread_settings_applied"
+                    || (event["type"] as? String == "event_msg" && payload["type"] as? String == "thread_settings_applied")
+            else { continue }
+            let context = payload["settings"] as? JSONObject ?? payload
+            let collaboration = context["collaboration_mode"] as? JSONObject
+            let settings = collaboration?["settings"] as? JSONObject
+            selection.model = selection.model ?? identifier(stringValue(context["model"]))
+            selection.effort = selection.effort ?? normalizedEffort(stringValue(context["effort"])
+                ?? stringValue(context["reasoning_effort"]) ?? stringValue(settings?["reasoning_effort"]))
+            selection.tier = selection.tier ?? stringValue(context["service_tier"])
+            selection.hasTurn = selection.hasTurn || isTurn
         }
-        return nil
+        return selection
     }
 
     private static let identifierBytes = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:/+".utf8)
@@ -111,6 +177,9 @@ public enum SubscriptionRouter {
                               modelDisplay: lowerModel.isEmpty ? nil : UsageFormatting.shortModelName(model))
         }
 
+        if harness == .claude, host == nil || host == "api.anthropic.com" || host == "claude.ai" {
+            return route(.claudeOfficial, .claudeTerracotta, nil, "Claude 官方")
+        }
         if harness == .codex { return route(.codexOfficial, .codexLime, nil, "Codex 官方") }
         if harness == .antigravity {
             if isGemini || (harness == .antigravity && lowerModel.isEmpty) {
@@ -168,7 +237,7 @@ public extension ZCodeModelSelection {
             provider = configured.id ?? ActiveModelSignal.identifier(providerName) ?? normalizedProviderName(providerName)
         }
         return ActiveModelSignal(harness: .zcode, providerID: provider, modelID: ActiveModelSignal.identifier(modelID),
-                                 baseURLHost: configured.host, source: "ax-picker", observedAt: observedAt)
+                                 baseURLHost: configured.host, source: "ax-picker", observedAt: observedAt, evidence: .liveUI)
     }
 
     private func subscriptionProvider(in home: URL) -> (id: String?, host: String?) {
@@ -291,7 +360,7 @@ public enum SubscriptionPanelComposer {
     ) -> (model: TouchBarPanelModel, route: SubscriptionRoute) {
         let route = SubscriptionRouter.resolve(signal, harness: harness)
         if harness == .codex {
-            return ((pools.codex ?? .placeholder).toPanelModel(health: codexHealthOverride, statusMessage: codexStatusOverride), route)
+            return ((pools.codex ?? .placeholder).toPanelModel(health: codexHealthOverride, statusMessage: codexStatusOverride, signal: signal), route)
         }
         if harness == .antigravity {
             var snapshot = pools.antigravity ?? AntigravityUsageSnapshot()
@@ -364,7 +433,7 @@ public enum SubscriptionPanelComposer {
             else if windows.hasQuota { zcode.errors.removeValue(forKey: provider.rawValue) }
             if let at = windows.at { zcode.fetchedAt = at }
             return (zcode.toPanelModel(lastKnownProvider: zcodeLastKnownProvider,
-                                      health: codexHealthOverride), route)
+                                      health: codexHealthOverride, signal: signal), route)
         }
 
         var row1: PanelRowContent = .quota("5小时", nil)
@@ -426,6 +495,22 @@ public enum SubscriptionPanelComposer {
             if rolling != nil || weekly != nil {
                 health = updatedAt.map { now - $0 > 1200 } == true ? .stale : .live
             }
+        case .claudeOfficial:
+            if claude.fiveHour != nil || claude.sevenDay != nil {
+                row1 = .quota("5小时", claude.fiveHour)
+                row2 = .quota("1周", claude.sevenDay)
+                var quotas: [PanelDetailEntry] = [.quota("5小时", claude.fiveHour), .quota("1周", claude.sevenDay)]
+                if let opus = claude.sevenDayOpus { quotas.append(.quota("Opus 周", opus)) }
+                if let sonnet = claude.sevenDaySonnet { quotas.append(.quota("Sonnet 周", sonnet)) }
+                details = quotas + details
+                updatedAt = claude.quotaUpdatedAt
+                health = updatedAt.map { now - $0 > 3600 } == true ? .stale : .live
+            } else {
+                row1 = local.row1
+                row2 = local.row2
+                health = local.health
+                status = local.statusMessage
+            }
         case .payAsYouGo:
             health = local.health
             status = local.statusMessage
@@ -456,7 +541,45 @@ public enum SubscriptionPanelComposer {
             accent: route.accent, row1: row1, row2: row2, summaryRow1: local.summaryRow1, summaryRow2: summary2,
             details: details, detailSummary1: local.detailSummary1, detailSummary2: local.detailSummary2,
             health: codexHealthOverride ?? health, statusMessage: codexStatusOverride ?? status,
-            updatedAt: updatedAt ?? local.updatedAt
+            updatedAt: updatedAt ?? local.updatedAt, effortBadge: signal?.effort ?? signal?.speedMode,
+            evidenceLabel: signal?.evidence.label
         ), route)
+    }
+}
+
+public extension ZCodeUsageStore {
+    var dbSignal: ActiveModelSignal? {
+        var db: OpaquePointer?
+        let result = sqlite3_open_v2(databaseURL.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
+        defer { sqlite3_close(db) }
+        guard result == SQLITE_OK, let db else { return nil }
+        sqlite3_busy_timeout(db, 200)
+        let sql = """
+            SELECT provider_id, model_id, variant, COALESCE(completed_at, started_at)
+            FROM model_usage
+            WHERE COALESCE(query_source, '') NOT IN ('compact', 'session_title', 'goal_completion_verification')
+            ORDER BY COALESCE(completed_at, started_at) DESC LIMIT 1
+            """
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        func identifier(_ column: Int32) -> String? {
+            sqlite3_column_text(statement, column).flatMap { ActiveModelSignal.identifier(String(cString: $0)) }
+        }
+        let provider = identifier(0)
+        let model = identifier(1)
+        guard provider != nil || model != nil else { return nil }
+        let date: Int?
+        switch sqlite3_column_type(statement, 3) {
+        case SQLITE_INTEGER, SQLITE_FLOAT:
+            let timestamp = sqlite3_column_int64(statement, 3)
+            date = Int(timestamp >= 1_000_000_000_000 ? timestamp / 1_000 : timestamp)
+        case SQLITE_TEXT:
+            date = sqlite3_column_text(statement, 3).flatMap { zcodeISOSeconds(String(cString: $0)) }
+        default: date = nil
+        }
+        return ActiveModelSignal(harness: .zcode, providerID: provider, modelID: model,
+                                 source: "zcode-db", observedAt: date, effort: identifier(2))
     }
 }

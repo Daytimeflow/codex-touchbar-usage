@@ -72,12 +72,15 @@ public struct TouchBarPanelModel: Equatable {
     public let health: PanelHealth
     public let statusMessage: String?
     public let updatedAt: Int?
+    public let effortBadge: String?
+    public let evidenceLabel: String?
 
     public init(
         harness: HarnessID, title: String, subtitleTag: String? = nil, accent: HarnessAccent,
         row1: PanelRowContent, row2: PanelRowContent, summaryRow1: String, summaryRow2: String,
         details: [PanelDetailEntry] = [], detailSummary1: String, detailSummary2: String,
-        health: PanelHealth, statusMessage: String? = nil, updatedAt: Int? = nil
+        health: PanelHealth, statusMessage: String? = nil, updatedAt: Int? = nil,
+        effortBadge: String? = nil, evidenceLabel: String? = nil
     ) {
         self.harness = harness
         self.title = title
@@ -93,12 +96,26 @@ public struct TouchBarPanelModel: Equatable {
         self.health = health
         self.statusMessage = statusMessage
         self.updatedAt = updatedAt
+        self.effortBadge = effortBadge
+        self.evidenceLabel = evidenceLabel
+    }
+
+    public func menuBarQuotaSummary(mode: MenuBarQuotaMode) -> (text: String, isCritical: Bool, isStale: Bool)? {
+        let windows = [row1, row2].compactMap { row -> Double? in
+            guard case .quotaBar(_, let percent?, _, _) = row, percent.isFinite else { return nil }
+            return min(100, max(0, percent))
+        }
+        guard !windows.isEmpty else { return nil }
+        let percentages = windows.map { UsageFormatting.percentLabel(mode == .remaining ? 100 - $0 : $0) }
+        let stale = health == .stale || health == .error
+            || updatedAt.map { Date().timeIntervalSince1970 - Double($0) > 3600 } == true
+        return (title + " " + percentages.joined(separator: "·"), windows.contains { $0 >= 95 }, stale)
     }
 }
 
 public extension UsageSnapshot {
     func toPanelModel(displayTitle: String = "Codex", health: PanelHealth? = nil,
-                      statusMessage: String? = nil) -> TouchBarPanelModel {
+                      statusMessage: String? = nil, signal: ActiveModelSignal? = nil) -> TouchBarPanelModel {
         let rows = UsageFormatting.tokenRows(self)
         let message = statusMessage ?? error
         let hasCredits = resetCreditsAvailable != nil || resetCreditsExpiresAt != nil
@@ -123,12 +140,14 @@ public extension UsageSnapshot {
             summaryRow1: rows.0, summaryRow2: rows.1, details: details, detailSummary1: rows.0, detailSummary2: rows.1,
             health: health ?? (message != nil ? (source == "placeholder" ? .error : .stale)
                                : (source == "placeholder" ? .loading : .live)),
-            statusMessage: message, updatedAt: source == "placeholder" ? nil : fetchedAt)
+            statusMessage: message, updatedAt: source == "placeholder" ? nil : fetchedAt,
+            effortBadge: signal?.effort ?? signal?.speedMode, evidenceLabel: signal?.evidence.label)
     }
 }
 
 public extension ZCodeUsageSnapshot {
-    func toPanelModel(lastKnownProvider: ZCodeProvider? = nil, health: PanelHealth? = nil) -> TouchBarPanelModel {
+    func toPanelModel(lastKnownProvider: ZCodeProvider? = nil, health: PanelHealth? = nil,
+                      signal: ActiveModelSignal? = nil) -> TouchBarPanelModel {
         let title: String
         let accent: HarnessAccent
         let rolling: ZCodeQuota?
@@ -160,6 +179,7 @@ public extension ZCodeUsageSnapshot {
             summaryRow2: usesWeeklySummary ? "周余 " + UsageFormatting.balanceLabel(usedPercent: weekly?.usedPercent) : cumulative,
             details: windows.map(PanelDetailEntry.quota), detailSummary1: today, detailSummary2: cumulative,
             health: health ?? (message != nil ? (hasData ? .stale : .error) : (hasData ? .live : .loading)),
-            statusMessage: message, updatedAt: hasData || message != nil ? fetchedAt : nil)
+            statusMessage: message, updatedAt: hasData || message != nil ? fetchedAt : nil,
+            effortBadge: signal?.effort ?? signal?.speedMode, evidenceLabel: signal?.evidence.label)
     }
 }

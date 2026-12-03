@@ -24,6 +24,8 @@ public struct AntigravityUsageSnapshot: Codable, Equatable {
     public func toPanelModel(now: Int = Int(Date().timeIntervalSince1970)) -> TouchBarPanelModel {
         let today = "今日 " + (statsReady ? UsageFormatting.tokenCount(todayTokens) : "…")
         let cumulative = "累计 " + (statsReady ? UsageFormatting.tokenCount(cumulativeTokens) : "…")
+        let staleMessage = quotaSource?.hasPrefix("cockpit-") == true
+            ? "配额缓存较旧（请确认 Cockpit Tools 运行中）" : "配额缓存较旧"
         let quotaIsStale = quotaUpdatedAt.map { Double(now) - Double($0) > 1200 } ?? false
         let route = SubscriptionRouter.resolve(activeSignal ?? ActiveModelSignal(harness: .antigravity, source: "agy-transcript"))
         let thirdParty = route.pool == .antigravityThirdParty
@@ -48,14 +50,15 @@ public struct AntigravityUsageSnapshot: Codable, Equatable {
                 PanelDetailEntry(title: "最近模型", value: UsageFormatting.shortModelName(latestModel))
             ],
             detailSummary1: today, detailSummary2: cumulative, health: health,
-            statusMessage: quotaIsStale ? "配额缓存较旧（请确认 Cockpit Tools 运行中）" : error,
-            updatedAt: fetchedAt
+            statusMessage: quotaIsStale ? staleMessage : error,
+            updatedAt: quotaUpdatedAt ?? fetchedAt,
+            effortBadge: activeSignal?.effort, evidenceLabel: activeSignal?.evidence.label
         )
     }
 }
 
 public actor AntigravityUsageStore {
-    private enum BucketID: String {
+    enum BucketID: String {
         case gemini5h = "gemini-5h"
         case geminiWeekly = "gemini-weekly"
         case thirdParty5h = "3p-5h"
@@ -85,10 +88,21 @@ public actor AntigravityUsageStore {
         let payload: Payload
     }
 
-    private struct Quotas {
+    struct Quotas {
         var buckets: [BucketID: ZCodeQuota] = [:]
         var updatedAt: Int
         let source: String
+        var windowDates: [BucketID: Int] = [:]
+
+        var oldestWindowDate: Int {
+            buckets.keys.map { windowDates[$0] ?? updatedAt }.min() ?? updatedAt
+        }
+
+        func unexpired(at now: Int) -> Quotas? {
+            var result = self
+            result.buckets = buckets.filter { $0.value.resetsAt.map { $0 > now } ?? true }
+            return result.buckets.isEmpty ? nil : result
+        }
     }
 
     private struct FileVersion: Equatable {
@@ -129,6 +143,7 @@ public actor AntigravityUsageStore {
         var latestModel: ModelObservation?
         // Missing in legacy caches, whose transcripts need to be checked for origin.
         var isSubagent: Bool? = false
+        var skippingOversizedLine: Bool?
     }
 
     private struct StatsCache: Codable {
@@ -143,9 +158,18 @@ public actor AntigravityUsageStore {
     }
 
     private static let readBudget = 2 * 1024 * 1024
+    private static let maxTranscriptLine = 4 * 1024 * 1024
+    private static let maxTranscriptTails = 8 * 1024 * 1024
+    private static let maxRPCBody = 1_048_576
     private static let transcriptPath = ".system_generated/logs/transcript.jsonl"
 
     private let cockpitHome: URL
+    private let daemonDirectories: [URL]
+    private var nativeQuotas: Quotas?
+    private var cliQuotas: Quotas?
+    private var lastCLIAttempt: TimeInterval?
+    private var refreshingNative = false
+    private var previousNativeQuotas: Quotas?
     private let brainRoot: URL
     private let summariesURL: URL
     private let cacheFile: URL
@@ -167,9 +191,13 @@ public actor AntigravityUsageStore {
         cockpitHome: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cockpit_tools"),
         brainRoot: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity/brain"),
         cacheDirectory: URL = UsageStoreConfiguration.defaultCodexHome().appendingPathComponent("touchbar-usage"),
-        summariesURL: URL? = nil
+        summariesURL: URL? = nil,
+        daemonDirectories: [URL] = [".gemini/antigravity/daemon", ".gemini/antigravity-ide/daemon"].map {
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent($0)
+        }
     ) {
         self.cockpitHome = cockpitHome
+        self.daemonDirectories = daemonDirectories
         self.brainRoot = brainRoot.standardizedFileURL
         self.summariesURL = summariesURL ?? brainRoot.deletingLastPathComponent()
             .appendingPathComponent("conversation_summaries.db")
@@ -181,8 +209,11 @@ public actor AntigravityUsageStore {
     }
 
     public func cachedSnapshot() -> AntigravityUsageSnapshot {
-        if snapshot.fetchedAt == nil { updateSnapshot(at: Date()) }
-        return snapshot
+        if snapshot.fetchedAt == nil {
+            updateSnapshot(at: Date())
+            return snapshot
+        }
+        return refreshQuotas()
     }
 
     public func logsChanged(_ paths: [String]) {
@@ -270,7 +301,7 @@ public actor AntigravityUsageStore {
                     guard let id = bucket.bucketId.flatMap(BucketID.init(rawValue:)),
                           let fraction = bucket.remainingFraction, fraction.isFinite else { continue }
                     result.buckets[id] = ZCodeQuota(usedPercent: min(100, max(0, (1 - fraction) * 100)),
-                                                   resetsAt: zcodeISOSeconds(bucket.resetTime))
+                                                   resetsAt: zcodeISOSeconds(bucket.resetTime).flatMap { $0 > 0 ? $0 : nil })
                 }
             }
             return result.buckets.isEmpty ? nil : result
@@ -364,19 +395,35 @@ public actor AntigravityUsageStore {
             let chunk = try handle.read(upToCount: Int(min(UInt64(budget), size - offset))) ?? Data()
             guard !chunk.isEmpty else { return true }
             budget -= chunk.count
-            tail.append(chunk)
-            if let newline = tail.lastIndex(of: 10) {
-                let complete = tail.prefix(through: newline)
-                for line in complete.split(separator: 10) {
-                    ingest(line, into: &cursor)
+            var start = chunk.startIndex
+            while let newline = chunk[start...].firstIndex(of: 10) {
+                let segment = chunk[start..<newline]
+                if cursor.skippingOversizedLine != true, tail.count + segment.count <= Self.maxTranscriptLine {
+                    tail.append(segment)
+                    if !tail.isEmpty { ingest(tail, into: &cursor) }
                 }
-                cursor.offset += UInt64(complete.count)
-                tail = Data(tail.dropFirst(complete.count))
+                tail.removeAll()
+                cursor.skippingOversizedLine = nil
+                start = chunk.index(after: newline)
             }
-            if !tail.isEmpty, cursor.offset + UInt64(tail.count) == size, ingest(tail, into: &cursor) {
-                cursor.offset += UInt64(tail.count)
+
+            let remainder = chunk[start...]
+            let end = offset + UInt64(chunk.count)
+            if cursor.skippingOversizedLine != true {
+                let lineSize = tail.count + remainder.count
+                let otherTails = tails.reduce(0) { $0 + ($1.key == conversation ? 0 : $1.value.count) }
+                if lineSize > Self.maxTranscriptLine || lineSize + otherTails > Self.maxTranscriptTails {
+                    tail.removeAll()
+                    cursor.skippingOversizedLine = true
+                } else {
+                    tail.append(remainder)
+                }
+            }
+            if !tail.isEmpty, end == size, ingest(tail, into: &cursor) {
                 tail.removeAll()
             }
+            // A skipped prefix is committed with its skip state so reopening cannot parse its suffix.
+            cursor.offset = end - UInt64(tail.count)
         }
 
         tails[conversation] = tail.isEmpty ? nil : tail
@@ -419,15 +466,70 @@ public actor AntigravityUsageStore {
 
     // The same quota read serves Antigravity and other harnesses without scanning transcripts offscreen.
     public func refreshQuotas() -> AntigravityUsageSnapshot {
-        let quotas = readPrimaryQuotas() ?? readSQLiteQuotas()
+        refreshQuotas(now: Int(Date().timeIntervalSince1970))
+    }
+
+    private func refreshQuotas(now: Int) -> AntigravityUsageSnapshot {
+        let quotas = nativeQuotas?.unexpired(at: now)
+            ?? readPrimaryQuotas()?.unexpired(at: now)
+            ?? readSQLiteQuotas()?.unexpired(at: now)
         var current = snapshot
         current.gemini5h = quotas?.buckets[.gemini5h]
         current.geminiWeekly = quotas?.buckets[.geminiWeekly]
         current.thirdParty5h = quotas?.buckets[.thirdParty5h]
         current.thirdPartyWeekly = quotas?.buckets[.thirdPartyWeekly]
-        current.quotaUpdatedAt = quotas?.updatedAt
+        current.quotaUpdatedAt = quotas?.oldestWindowDate
         current.quotaSource = quotas?.source
         return current
+    }
+
+    public func refreshNativeQuotas() async -> AntigravityUsageSnapshot {
+        await refreshNativeQuotas(
+            clock: { (Int(Date().timeIntervalSince1970), ProcessInfo.processInfo.systemUptime) },
+            readCLI: Self.readCLI
+        )
+    }
+
+    func refreshNativeQuotas(clock: () -> (seconds: Int, uptime: TimeInterval),
+                             readCLI: () async -> Quotas?) async -> AntigravityUsageSnapshot {
+        guard !refreshingNative else { return refreshQuotas(now: clock().seconds) }
+        refreshingNative = true
+        defer { refreshingNative = false }
+        var fresh = await Self.readRPC(daemonDirectories)
+        guard !Task.isCancelled else { return refreshQuotas(now: clock().seconds) }
+        if fresh == nil {
+            let uptime = clock().uptime
+            if lastCLIAttempt.map({ uptime - $0 >= 60 }) ?? true {
+                lastCLIAttempt = uptime
+                let response = await readCLI()
+                guard !Task.isCancelled else { return refreshQuotas(now: clock().seconds) }
+                cliQuotas = response
+                fresh = response
+            }
+        }
+        let now = clock().seconds
+        // A throttled CLI response keeps its original observation date.
+        nativeQuotas = (fresh ?? cliQuotas).map {
+            Self.retainWindows($0, previous: previousNativeQuotas, now: now)
+        }
+        if let nativeQuotas { previousNativeQuotas = nativeQuotas }
+        var current = refreshQuotas(now: now)
+        if current.quotaSource != nil, current.error == "Antigravity 配额不可用" { current.error = nil }
+        snapshot = current
+        return current
+    }
+
+    private static func retainWindows(_ response: Quotas, previous: Quotas?, now: Int) -> Quotas {
+        var result = response.unexpired(at: now) ?? Quotas(updatedAt: response.updatedAt, source: response.source)
+        guard let previous else { return result }
+        for (id, window) in previous.buckets {
+            let observed = previous.windowDates[id] ?? previous.updatedAt
+            guard response.buckets[id] == nil, let reset = window.resetsAt,
+                  reset > now, now - observed < 86400 else { continue }
+            result.buckets[id] = window
+            result.windowDates[id] = observed
+        }
+        return result
     }
 
     private func conversationIndex() -> ConversationIndex? {
@@ -462,13 +564,13 @@ public actor AntigravityUsageStore {
         let calendar = Calendar.current
         let today = dayKey(for: now, calendar: calendar)
         let yesterday = calendar.date(byAdding: .day, value: -1, to: now).map { dayKey(for: $0, calendar: calendar) }
-        var current = refreshQuotas()
+        var current = refreshQuotas(now: Int(now.timeIntervalSince1970))
         current.error = nil
         current.activeSignal = nil
         current.latestModel = nil
         current.statsReady = !hasPendingWork
         current.fetchedAt = Int(now.timeIntervalSince1970)
-        if current.quotaSource == nil { current.error = "Cockpit Tools 配额缓存不可用" }
+        if current.quotaSource == nil { current.error = "Antigravity 配额不可用" }
         if logsUnavailable { current.error = "Antigravity 本地用量日志不可用" }
         if !stats.files.isEmpty || (!logsUnavailable && discoveredAt != .distantPast) {
             var todayTokens = 0
@@ -509,9 +611,193 @@ public actor AntigravityUsageStore {
             current.latestModel = latest?.name
             current.activeSignal = latest.map {
                 ActiveModelSignal(harness: .antigravity, modelID: $0.name, source: "agy-transcript",
-                                  observedAt: Int($0.time.timeIntervalSince1970))
+                                  observedAt: Int($0.time.timeIntervalSince1970), evidence: .sessionHistory,
+                                  effort: Self.modelEffort($0.name))
             }
         }
         snapshot = current
+    }
+}
+
+private final class AntigravityLoopbackDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+extension AntigravityUsageStore {
+    struct Daemon: Decodable {
+        let pid: Int32
+        let httpPort: Int?
+        let httpsPort: Int?
+        fileprivate let csrfToken: String
+    }
+
+    static func newestDaemon(in directories: [URL]) -> Daemon? {
+        let candidates = directories.flatMap {
+            (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? []
+        }.compactMap { url -> (URL, Date)? in
+            let name = url.lastPathComponent
+            guard (name.hasPrefix("hub_") || name.hasPrefix("ls_")), url.pathExtension == "json",
+                  let info = fileMetadata(for: url), info.st_mode & S_IFMT == S_IFREG,
+                  info.st_size <= 16384 else { return nil }
+            return (url, modificationDate(from: info))
+        }.sorted { ($0.1, $0.0.path) > ($1.1, $1.0.path) }
+        for (url, _) in candidates {
+            guard let data = try? Data(contentsOf: url), data.count <= 16384,
+                  let daemon = try? JSONDecoder().decode(Daemon.self, from: data),
+                  daemon.pid > 0, kill(daemon.pid, 0) == 0,
+                  [daemon.httpPort, daemon.httpsPort].compactMap({ $0 }).contains(where: (1...65535).contains),
+                  !daemon.csrfToken.isEmpty, daemon.csrfToken.utf8.count <= 4096,
+                  daemon.csrfToken.utf8.allSatisfy({ (33...126).contains($0) }) else { continue }
+            return daemon
+        }
+        return nil
+    }
+
+    static func modelEffort(_ name: String) -> String? {
+        let model = name.lowercased()
+        return [("-extra-low", "low"), ("-xhigh", "xhigh"), ("-extra", "xhigh"), ("-max", "max"),
+                ("-high", "high"), ("-medium", "medium"), ("-low", "low")]
+            .first { model.hasSuffix($0.0) }?.1
+    }
+
+    static func parseNativeQuota(_ data: Data, source: String, now: Int) -> Quotas? {
+        guard data.count <= maxRPCBody,
+              let root = try? JSONSerialization.jsonObject(with: data) as? JSONObject else { return nil }
+        let command = root["command"] as? JSONObject
+        let payload = command?["data"] as? JSONObject ?? root
+        guard payload["signedIn"] as? Bool != false, payload["isSignedIn"] as? Bool != false else { return nil }
+        let summary = payload["response"] as? JSONObject ?? payload["quotaSummary"] as? JSONObject
+            ?? payload["quota_summary"] as? JSONObject ?? payload
+        var result = Quotas(updatedAt: now, source: source)
+        func add(_ id: BucketID, _ value: JSONObject) {
+            guard let fraction = doubleValue(value["remainingFraction"] ?? value["remaining_fraction"]), fraction.isFinite,
+                  (0...1).contains(fraction) else { return }
+            let resetsAt = zcodeISOSeconds(value["resetTime"] ?? value["reset_time"]).flatMap { $0 > 0 ? $0 : nil }
+            let quota = ZCodeQuota(usedPercent: (1 - fraction) * 100, resetsAt: resetsAt)
+            if (result.buckets[id]?.usedPercent ?? -1) < (quota.usedPercent ?? -1) { result.buckets[id] = quota }
+        }
+        for group in summary["groups"] as? [JSONObject] ?? [] {
+            for bucket in group["buckets"] as? [JSONObject] ?? [] {
+                if let id = stringValue(bucket["bucketId"] ?? bucket["id"]).flatMap(BucketID.init(rawValue:)) {
+                    add(id, bucket)
+                }
+            }
+        }
+        if result.buckets.isEmpty {
+            let status = payload["userStatus"] as? JSONObject
+            let config = status?["cascadeModelConfigData"] as? JSONObject
+            for model in config?["clientModelConfigs"] as? [JSONObject] ?? [] {
+                guard let quota = model["quotaInfo"] as? JSONObject else { continue }
+                if let id = stringValue(quota["bucketId"]).flatMap(BucketID.init(rawValue:)) {
+                    add(id, quota)
+                    continue
+                }
+                guard let label = stringValue(model["label"] ?? model["modelName"]), !label.isEmpty else { continue }
+                let normalizedLabel = label.lowercased()
+                let gemini = normalizedLabel.contains("gemini") || normalizedLabel.contains("orchestrator")
+                let weekly = quota["window"] as? String == "weekly"
+                    || (zcodeISOSeconds(quota["resetTime"]).map { $0 - now > 5 * 3600 } ?? false)
+                add(gemini ? (weekly ? .geminiWeekly : .gemini5h) : (weekly ? .thirdPartyWeekly : .thirdParty5h), quota)
+            }
+        }
+        return result.buckets.isEmpty ? nil : result
+    }
+
+    static let quotaRPCRequests: [(method: String, body: String)] = [
+        ("RetrieveUserQuotaSummary", #"{"forceRefresh":true}"#),
+        ("RetrieveUserQuotaSummary", #"{"forceRefresh":false}"#),
+        ("GetUserStatus", #"{"metadata":{"ideName":"antigravity"}}"#)
+    ]
+
+    private static func readRPC(_ directories: [URL]) async -> Quotas? {
+        guard let daemon = newestDaemon(in: directories) else { return nil }
+        let timeout: TimeInterval = 6
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        configuration.connectionProxyDictionary = [:]
+        let session = URLSession(configuration: configuration, delegate: AntigravityLoopbackDelegate(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        for (scheme, port) in [("http", daemon.httpPort), ("https", daemon.httpsPort)] {
+            guard let port, (1...65535).contains(port) else { continue }
+            for (method, body) in quotaRPCRequests {
+                guard !Task.isCancelled, kill(daemon.pid, 0) == 0,
+                      let url = URL(string: "\(scheme)://127.0.0.1:\(port)/exa.language_server_pb.LanguageServerService/\(method)")
+                else { return nil }
+                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+                request.httpMethod = "POST"
+                request.httpBody = Data(body.utf8)
+                request.setValue("1", forHTTPHeaderField: "Connect-Protocol-Version")
+                request.setValue(daemon.csrfToken, forHTTPHeaderField: "X-Codeium-Csrf-Token")
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                if let data = try? await readRPCBody(session, request: request),
+                   let quotas = parseNativeQuota(data, source: "agy-rpc", now: Int(Date().timeIntervalSince1970)) {
+                    return quotas
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func readRPCBody(_ session: URLSession, request: URLRequest) async throws -> Data {
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            guard data.count <= maxRPCBody else { throw URLError(.dataLengthExceedsMaximum) }
+        }
+        return data
+    }
+
+    private static func readCLI() async -> Quotas? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let environment = ProcessInfo.processInfo.environment
+        let paths = [home.appendingPathComponent(".local/bin/agy").path, "/opt/homebrew/bin/agy", "/usr/local/bin/agy"]
+            + (environment["PATH"] ?? "").split(separator: ":").filter { $0.hasPrefix("/") }.map { "\($0)/agy" }
+        guard let binary = paths.first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
+        let process = Process()
+        let pipe = Pipe()
+        let handle = pipe.fileHandleForReading
+        process.executableURL = URL(fileURLWithPath: binary)
+        process.arguments = ["usage", "--json"]
+        process.environment = environment.merging(["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]) { _, new in new }
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        let fd = handle.fileDescriptor
+        guard fcntl(fd, F_SETFL, O_NONBLOCK) != -1 else { return nil }
+        do { try process.run() } catch { return nil }
+        defer {
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
+            try? handle.close()
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 8
+        var output = Data()
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+        while !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline {
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if count > 0 {
+                output.append(contentsOf: buffer.prefix(count))
+                guard output.count <= 1024 * 1024 else { return nil }
+                continue
+            }
+            if count < 0, errno != EAGAIN, errno != EINTR { return nil }
+            if count == 0, !process.isRunning {
+                guard process.terminationStatus == 0 else { return nil }
+                return parseNativeQuota(output, source: "agy-cli", now: Int(Date().timeIntervalSince1970))
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return nil
     }
 }

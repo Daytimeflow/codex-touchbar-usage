@@ -13,6 +13,26 @@ struct MenuBarStatus: Equatable {
     let displayedModel: TouchBarPanelModel?
     let accessibilityTrusted: Bool
     let harnessHealth: [HarnessID: MenuBarHarnessEntry]
+    let showMenuBarQuota: Bool
+    let menuBarQuotaMode: MenuBarQuotaMode
+
+    init(
+        activeFrontmost: HarnessID?,
+        lockedHarness: HarnessID?,
+        displayedModel: TouchBarPanelModel?,
+        accessibilityTrusted: Bool,
+        harnessHealth: [HarnessID: MenuBarHarnessEntry],
+        showMenuBarQuota: Bool = true,
+        menuBarQuotaMode: MenuBarQuotaMode = .remaining
+    ) {
+        self.activeFrontmost = activeFrontmost
+        self.lockedHarness = lockedHarness
+        self.displayedModel = displayedModel
+        self.accessibilityTrusted = accessibilityTrusted
+        self.harnessHealth = harnessHealth
+        self.showMenuBarQuota = showMenuBarQuota
+        self.menuBarQuotaMode = menuBarQuotaMode
+    }
 }
 
 @MainActor
@@ -22,6 +42,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let onOpenAccessibilitySettings: () -> Void
     private let onOpenLogsFolder: () -> Void
     private let onQuit: () -> Void
+    private let onToggleMenuBarQuota: (Bool) -> Void
+    private let onSelectMenuBarQuotaMode: (MenuBarQuotaMode) -> Void
 
     private var statusItem: NSStatusItem?
     private let menu = NSMenu()
@@ -38,13 +60,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         onRefreshNow: @escaping () -> Void,
         onOpenAccessibilitySettings: @escaping () -> Void,
         onOpenLogsFolder: @escaping () -> Void,
-        onQuit: @escaping () -> Void
+        onQuit: @escaping () -> Void,
+        onToggleMenuBarQuota: @escaping (Bool) -> Void = { _ in },
+        onSelectMenuBarQuotaMode: @escaping (MenuBarQuotaMode) -> Void = { _ in }
     ) {
         self.onSelectLock = onSelectLock
         self.onRefreshNow = onRefreshNow
         self.onOpenAccessibilitySettings = onOpenAccessibilitySettings
         self.onOpenLogsFolder = onOpenLogsFolder
         self.onQuit = onQuit
+        self.onToggleMenuBarQuota = onToggleMenuBarQuota
+        self.onSelectMenuBarQuotaMode = onSelectMenuBarQuotaMode
         super.init()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -82,6 +108,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.items.first?.title
     }
 
+    var menuItems: [NSMenuItem] {
+        menu.items
+    }
+
+    var statusBarAttributedTitle: NSAttributedString? {
+        Self.formattedStatusBarTitle(for: currentStatus)
+    }
+
+    var statusBarToolTip: String {
+        Self.formattedStatusBarToolTip(for: currentStatus)
+    }
+
     // MARK: - NSMenuDelegate
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -92,56 +130,29 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func updateStatusButton() {
         guard let button = statusItem?.button else { return }
-        let modeText: String
-        if let locked = currentStatus.lockedHarness {
-            modeText = "已锁定 \(Self.displayName(for: locked))"
-        } else if let frontmost = currentStatus.activeFrontmost {
-            modeText = "跟随前台 \(Self.displayName(for: frontmost))"
+        if let quota = Self.formattedStatusBarTitle(for: currentStatus) {
+            let padded = NSMutableAttributedString(
+                string: " ",
+                attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .medium)]
+            )
+            padded.append(quota)
+            button.attributedTitle = padded
+            button.imagePosition = .imageLeading
+            button.setAccessibilityLabel("Touch Bar 用量监视器 \(quota.string)")
         } else {
-            modeText = "待机（自动跟随）"
+            button.attributedTitle = NSAttributedString(string: "")
+            button.title = ""
+            button.imagePosition = .imageOnly
+            button.setAccessibilityLabel("Touch Bar 用量监视器")
         }
-        if let model = currentStatus.displayedModel {
-            let routeLabel = Self.panelRouteLabel(for: model)
-            button.toolTip = "Touch Bar 用量 · \(modeText)\n\(routeLabel): \(model.summaryRow1) · \(model.summaryRow2)"
-        } else {
-            button.toolTip = "Touch Bar 用量 · \(modeText)"
-        }
+        button.toolTip = Self.formattedStatusBarToolTip(for: currentStatus)
     }
 
     private func rebuildMenu() {
         menu.removeAllItems()
 
         // 1. Active Status Header
-        let headerTitle: String
-        let activeRouteLabel: String?
-        if let model = currentStatus.displayedModel,
-           let tag = model.subtitleTag?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !tag.isEmpty {
-            let route = "\(model.title) → \(tag)"
-            activeRouteLabel = route
-            if let locked = currentStatus.lockedHarness {
-                if let frontmost = currentStatus.activeFrontmost, frontmost != locked {
-                    headerTitle = "当前面板：\(route)（已锁定 · 前台: \(Self.shortName(for: frontmost))）"
-                } else {
-                    headerTitle = "当前面板：\(route)（已锁定）"
-                }
-            } else {
-                headerTitle = "当前面板：\(route)"
-            }
-        } else {
-            activeRouteLabel = nil
-            if let locked = currentStatus.lockedHarness {
-                if let frontmost = currentStatus.activeFrontmost, frontmost != locked {
-                    headerTitle = "当前锁定: \(Self.displayName(for: locked))（前台: \(Self.shortName(for: frontmost))）"
-                } else {
-                    headerTitle = "当前锁定: \(Self.displayName(for: locked))"
-                }
-            } else if let frontmost = currentStatus.activeFrontmost {
-                headerTitle = "当前跟随: \(Self.displayName(for: frontmost))"
-            } else {
-                headerTitle = "自动跟随 · 未检测到受支持应用"
-            }
-        }
+        let (headerTitle, usesRouteHeader) = Self.formattedHeader(for: currentStatus)
 
         let headerItem = NSMenuItem(title: headerTitle, action: nil, keyEquivalent: "")
         headerItem.isEnabled = false
@@ -155,7 +166,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(headerItem)
 
         if let model = currentStatus.displayedModel {
-            let summary = activeRouteLabel != nil
+            let summary = usesRouteHeader
                 ? "\(model.summaryRow1)  ·  \(model.summaryRow2)"
                 : "\(model.title)  ·  \(model.summaryRow1)  ·  \(model.summaryRow2)"
             let summaryItem = NSMenuItem(title: summary, action: nil, keyEquivalent: "")
@@ -209,14 +220,44 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        // 3. Actions & System Diagnostics
+        // 3. Menu Bar Live Quota Controls
+        let toggleQuotaItem = NSMenuItem(
+            title: "菜单栏显示额度",
+            action: #selector(toggleMenuBarQuota),
+            keyEquivalent: ""
+        )
+        toggleQuotaItem.target = self
+        toggleQuotaItem.state = currentStatus.showMenuBarQuota ? .on : .off
+        menu.addItem(toggleQuotaItem)
+
+        let remainingModeItem = NSMenuItem(
+            title: "额度口径：显示剩余 %",
+            action: #selector(selectRemainingQuotaMode),
+            keyEquivalent: ""
+        )
+        remainingModeItem.target = self
+        remainingModeItem.state = currentStatus.menuBarQuotaMode == .remaining ? .on : .off
+        menu.addItem(remainingModeItem)
+
+        let usedModeItem = NSMenuItem(
+            title: "额度口径：显示已用 %",
+            action: #selector(selectUsedQuotaMode),
+            keyEquivalent: ""
+        )
+        usedModeItem.target = self
+        usedModeItem.state = currentStatus.menuBarQuotaMode == .used ? .on : .off
+        menu.addItem(usedModeItem)
+
+        menu.addItem(.separator())
+
+        // 4. Actions & System Diagnostics
         let refreshItem = NSMenuItem(title: "立即刷新", action: #selector(triggerRefreshNow), keyEquivalent: "r")
         refreshItem.target = self
         menu.addItem(refreshItem)
 
         let axTitle = currentStatus.accessibilityTrusted
-            ? "辅助功能权限: 已授权"
-            : "辅助功能权限: 未授权（前往设置…）"
+            ? "ZCode 选型秒切（辅助功能）：已授权"
+            : "ZCode 选型秒切（辅助功能）：未授权（仅免发消息需要）"
         let axItem = NSMenuItem(title: axTitle, action: #selector(triggerAccessibilitySettings), keyEquivalent: "")
         axItem.target = self
         axItem.image = Self.makeDotImage(
@@ -230,7 +271,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        // 4. Quit
+        // 5. Quit
         let quitItem = NSMenuItem(title: "退出 Touch Bar 助手", action: #selector(triggerQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
@@ -246,6 +287,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guard let raw = sender.representedObject as? String,
               let harness = HarnessID(rawValue: raw) else { return }
         onSelectLock(harness)
+    }
+
+    @objc private func toggleMenuBarQuota() {
+        onToggleMenuBarQuota(!currentStatus.showMenuBarQuota)
+    }
+
+    @objc private func selectRemainingQuotaMode() {
+        onSelectMenuBarQuotaMode(.remaining)
+    }
+
+    @objc private func selectUsedQuotaMode() {
+        onSelectMenuBarQuotaMode(.used)
     }
 
     @objc private func triggerRefreshNow() {
@@ -266,11 +319,112 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     // MARK: - Formatting & Icons
 
+    static func formattedStatusBarTitle(for status: MenuBarStatus) -> NSAttributedString? {
+        guard status.showMenuBarQuota,
+              let summary = status.displayedModel?.menuBarQuotaSummary(mode: status.menuBarQuotaMode) else {
+            return nil
+        }
+        let color: NSColor
+        if summary.isCritical {
+            color = .systemRed
+        } else if summary.isStale {
+            color = .secondaryLabelColor
+        } else {
+            color = .labelColor
+        }
+        return NSAttributedString(
+            string: summary.text,
+            attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .medium),
+                .foregroundColor: color
+            ]
+        )
+    }
+
+    static func formattedStatusBarToolTip(for status: MenuBarStatus) -> String {
+        let modeText: String
+        if let locked = status.lockedHarness {
+            modeText = "已锁定 \(Self.displayName(for: locked))"
+        } else if let frontmost = status.activeFrontmost {
+            modeText = "跟随前台 \(Self.displayName(for: frontmost))"
+        } else {
+            modeText = "待机（自动跟随）"
+        }
+        if let model = status.displayedModel {
+            let routeLabel = Self.panelRouteDetailLabel(for: model)
+            return "Touch Bar 用量 · \(modeText)\n\(routeLabel): \(model.summaryRow1) · \(model.summaryRow2)"
+        }
+        return "Touch Bar 用量 · \(modeText)"
+    }
+
+    private static func normalizedText(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
     static func panelRouteLabel(for model: TouchBarPanelModel) -> String {
-        if let tag = model.subtitleTag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
+        if let tag = normalizedText(model.subtitleTag) {
             return "\(model.title) → \(tag)"
         }
+        if model.title.contains(" · ") {
+            return model.title.replacingOccurrences(of: " · ", with: " → ")
+        }
+        if model.harness == .zcode, model.title != "ZCode" {
+            return "ZCode → \(model.title)"
+        }
         return model.title
+    }
+
+    static func panelRouteDetailLabel(for model: TouchBarPanelModel) -> String {
+        var label = panelRouteLabel(for: model)
+        if let effort = normalizedText(model.effortBadge) {
+            label += " · \(effort)"
+        }
+        if let evidence = normalizedText(model.evidenceLabel) {
+            label += "（\(evidence)）"
+        }
+        return label
+    }
+
+    private static func formattedHeader(for status: MenuBarStatus) -> (title: String, usesRouteHeader: Bool) {
+        if let model = status.displayedModel {
+            let hasExplicitTag = normalizedText(model.subtitleTag) != nil || model.title.contains(" · ")
+            let effort = normalizedText(model.effortBadge)
+            let evidence = normalizedText(model.evidenceLabel)
+            if hasExplicitTag || effort != nil || evidence != nil {
+                var routeText = panelRouteLabel(for: model)
+                if let effort {
+                    routeText += " · \(effort)"
+                }
+                var notes: [String] = []
+                if let evidence {
+                    notes.append(evidence)
+                }
+                if let locked = status.lockedHarness {
+                    notes.append("已锁定")
+                    if let frontmost = status.activeFrontmost, frontmost != locked {
+                        notes.append("前台: \(Self.shortName(for: frontmost))")
+                    }
+                }
+                let header = notes.isEmpty
+                    ? "当前面板：\(routeText)"
+                    : "当前面板：\(routeText)（\(notes.joined(separator: " · "))）"
+                return (header, true)
+            }
+        }
+
+        if let locked = status.lockedHarness {
+            if let frontmost = status.activeFrontmost, frontmost != locked {
+                return ("当前锁定: \(Self.displayName(for: locked))（前台: \(Self.shortName(for: frontmost))）", false)
+            }
+            return ("当前锁定: \(Self.displayName(for: locked))", false)
+        }
+        if let frontmost = status.activeFrontmost {
+            return ("当前跟随: \(Self.displayName(for: frontmost))", false)
+        }
+        return ("自动跟随 · 未检测到受支持应用", false)
     }
 
     private static func displayName(for harness: HarnessID) -> String {

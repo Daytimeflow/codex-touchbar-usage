@@ -23,7 +23,7 @@
 
 - **前台零延迟自动切换** — 基于 `NSWorkspace` 事件驱动（~0.03 ms），聚焦受支持的 AI Agent 应用立即接管 Touch Bar；切往其他应用自动恢复系统控制条，隐藏期间零后台轮询。
 - **切模型自动切换订阅池（v0.5.0）** — 将客户端与订阅解耦：在 DSH / Antigravity / Claude Code / OpenCode / ZCode 内切换模型或端点时，左侧额度条自动切至真实订阅池，右侧保留当前客户端 Token 与费用。
-- **原生 OLED 仪表盘与只读隐私** — 纯 Swift + AppKit 自绘（无 Electron），轻触展开 5 列明细，菜单栏支持自动跟随或手动锁定；严格只读，绝不记录提示词、API Key 或凭据。
+- **菜单栏实时额度 + 原生 OLED 仪表盘（v0.6.0）** — 纯 Swift + AppKit 自绘（稳态 `0.0%` CPU），顶部菜单栏图标旁可直接展示紧凑额度（支持剩余/已用切换，无 Touch Bar 或外接屏同样好用）；轻触 Touch Bar 展开 5 列明细与静态推理档位（`Effort`）微标，严格只读零密钥落盘。
 
 ## 支持矩阵
 
@@ -32,7 +32,7 @@
 | **Codex** (`ChatGPT / WebCodex`) | 官方周额度 · 重置卡 · 账户 Token | 固定 `Codex 官方` |
 | **Antigravity** (`AGY`) | Gemini 5h / 周额度 · 本地 Token | Gemini → `Gem` · 第三方模型 → `3P` |
 | **DeepSeek Harness** (`DSH`) | 账本费用 · 实时模型遥测 | GPT → `Codex` · Go / GOAT / GLM → 对应池 · API → 按量视图 |
-| **Claude Code** (`Claude`) | 本地 Token · 缓存命中率 | 按自定义端点自动切 `GLM` / `Go` / `GOAT` / `Codex` / `API` |
+| **Claude Code** (`Claude`) | 官方 5h / 周额度（回退本地 Token） | 按自定义端点自动切 `Claude 官方` / `GLM` / `Go` / `GOAT` / `Codex` / `API` |
 | **OpenCode** (`OpenC`) | OpenCode Go 5h / 月额度 · 周余量 | 按活跃模型跨订阅池自动路由 |
 | **ZCode** (`ZCode`) | GLM / Go / GOAT 额度 · 本地统计 | 辅助功能只读跟随选中模型（发消息前即切） |
 
@@ -50,7 +50,7 @@ brew install --cask daytimeflow/tap/codex-touchbar-usage
 
 **GitHub Release（Apple Silicon）**
 
-从 [Releases (v0.5.1)](https://github.com/Daytimeflow/AgentBar/releases/latest) 下载 `CodexTouchBarUsage-v0.5.1-arm64.zip` 与 `.sha256`，校验后解压运行 `./install.sh`。
+从 [Releases (v0.6.0)](https://github.com/Daytimeflow/AgentBar/releases/latest) 下载 `CodexTouchBarUsage-v0.6.0-arm64.zip` 与 `.sha256`，校验后解压运行 `./install.sh`。
 
 **源码编译安装**
 

@@ -1,6 +1,6 @@
 {
   "name": "codex-touchbar-usage",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "AgentBar: Native MacBook Pro Touch Bar quota, reset-card, and token monitor for 6 AI coding harnesses (Codex, Antigravity, Claude Code, OpenCode, DeepSeek Harness, ZCode) with automatic model-to-subscription routing.",
   "author": {
     "name": "Daytimeflow"
