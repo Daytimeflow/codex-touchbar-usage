@@ -61,7 +61,7 @@ cd AgentBar && ./scripts/install_touchbar_helper.sh
 
 ---
 
-<details>
+<details open>
 <summary><strong>📸 View all 6 harness panels (static overview)</strong></summary>
 
 <br>
@@ -72,7 +72,7 @@ cd AgentBar && ./scripts/install_touchbar_helper.sh
 
 </details>
 
-<details>
+<details open>
 <summary><strong>⚙️ Configuration (config.json), Data Sources &amp; Privacy</strong></summary>
 
 ### Configuration: `~/.codex/touchbar-usage/config.json`
@@ -108,7 +108,7 @@ Works out of the box with zero configuration. Optionally customize enabled harne
 
 </details>
 
-<details>
+<details open>
 <summary><strong>🩺 CLI Diagnostics, FAQ &amp; Uninstall</strong></summary>
 
 ### Diagnostic CLI (isolated temporary cache, safe to run alongside the helper)

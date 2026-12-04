@@ -61,7 +61,7 @@ cd AgentBar && ./scripts/install_touchbar_helper.sh
 
 ---
 
-<details>
+<details open>
 <summary><strong>📸 查看全部 6 大客户端静态总览图</strong></summary>
 
 <br>
@@ -72,7 +72,7 @@ cd AgentBar && ./scripts/install_touchbar_helper.sh
 
 </details>
 
-<details>
+<details open>
 <summary><strong>⚙️ 配置（config.json）、数据来源与隐私说明</strong></summary>
 
 ### 配置文件：`~/.codex/touchbar-usage/config.json`
@@ -108,7 +108,7 @@ cd AgentBar && ./scripts/install_touchbar_helper.sh
 
 </details>
 
-<details>
+<details open>
 <summary><strong>🩺 CLI 诊断命令、常见问题与卸载</strong></summary>
 
 ### CLI 诊断命令（临时目录只读运行，不污染常驻缓存）
