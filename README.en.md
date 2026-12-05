@@ -2,14 +2,15 @@
   <img src="assets/logo.svg" width="80" alt="AgentBar logo">
   <h1>AgentBar</h1>
   <p><sub>formerly Codex Touch Bar Usage</sub></p>
-  <p><strong>Native MacBook Pro Touch Bar quota &amp; token monitor for 6 AI coding agents.<br>Switch apps to switch panels. Switch models to switch subscriptions.</strong></p>
+  <p><strong>See your AI quota and tokens at a glance while you code.<br>Switch apps to switch panels. Switch models to switch subscriptions.</strong></p>
   <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
   <p>
     <a href="https://github.com/Daytimeflow/AgentBar/releases/latest"><img src="https://img.shields.io/github/v/release/Daytimeflow/AgentBar?style=flat-square&color=6CD438" alt="Release"></a>
-    <img src="https://img.shields.io/badge/macOS-12%2B%20Touch%20Bar-111?style=flat-square&logo=apple" alt="macOS 12+ Touch Bar">
+    <img src="https://img.shields.io/badge/macOS-12%2B-111?style=flat-square&logo=apple" alt="macOS 12+">
     <img src="https://img.shields.io/badge/Swift-AppKit-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift AppKit">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-111?style=flat-square" alt="License: MIT"></a>
   </p>
+  <p><a href="#what-problem-does-it-solve">The problem</a> · <a href="#how-to-install-the-easiest-way">Install</a> · <a href="#6-supported-ai-tools">Supported tools</a> · <a href="#who-its-for--not-for">Who it's for</a> · <a href="#faq">FAQ</a> · <a href="#-about">About</a></p>
 </div>
 
 <p align="center">
@@ -17,28 +18,20 @@
 </p>
 <p align="center"><sub>Native AppKit OLED rendering: switches panels automatically on foreground focus, routes quota bars by active model, and restores the macOS Control Strip when you switch away.</sub></p>
 
----
+## What problem does it solve?
 
-## Highlights
+When you're coding with several AI tools open, checking how much quota is left means switching windows and visiting account pages. It's easy to worry about hitting a limit halfway through. That Touch Bar above your MacBook Pro keyboard has a better job: keeping the numbers in sight.
 
-- **Zero-Latency Focus Switching** — Driven by `NSWorkspace` notifications (~0.03 ms): presents the active agent's Touch Bar panel immediately, restores the macOS Control Strip on leave, and performs zero background polling while hidden.
-- **Model-Aware Subscription Routing (v0.5.0)** — Decouples the harness from the quota pool: switch models or custom endpoints in DSH, Antigravity, Claude Code, OpenCode, or ZCode, and the left bars automatically switch to the real subscription pool while the right side stays anchored to the app's own tokens/cost.
-- **Live Menu Bar Quota + Native OLED UI (v0.6.0)** — Pure Swift + AppKit (`0.0%` idle CPU) with an optional compact quota readout directly in the macOS Menu Bar (remaining/used toggle — great even without a Touch Bar or in clamshell mode), tap-to-expand 5-column details with static `Effort` badges, and strict read-only privacy.
+- **Switch apps, switch panels**: focus a supported client to see its panel; the macOS Control Strip returns when you switch away.
+- **Switch models, switch subscription pools**: in supported clients, the quota bars follow the model or endpoint while tokens and cost stay tied to the current client.
+- **Keep an eye on the menu bar too**: choose a compact remaining or used quota readout, even without a Touch Bar or when using an external display.
+- **Native Swift + AppKit**: tap for five columns of details and static `Effort` badges. `NSWorkspace` events drive switching (about 0.03 ms), with no polling while hidden; the original idle CPU measurement was `0.0%`.
 
-## Supported Harnesses
+<!-- Add a link here when a hands-on article or video is published. -->
 
-| Harness | Default Panel | Model Auto-Routing |
-| --- | --- | --- |
-| **Codex** (`ChatGPT / WebCodex`) | Official Weekly Quota · Reset Cards · Account Tokens | `Codex Official` |
-| **Antigravity** (`AGY`) | Gemini 5h / Weekly Quota · Local Tokens | Gemini → `Gem` · 3rd-party models → `3P` |
-| **DeepSeek Harness** (`DSH`) | Cost Ledger · Live Model Telemetry | GPT → `Codex` · Go / GOAT / GLM → matching pool · API → Balance view |
-| **Claude Code** (`Claude`) | Official 5h / Weekly Quota (fallback Local Tokens) | Auto-routes to `Claude Official` / `GLM` / `Go` / `GOAT` / `Codex` / `API` |
-| **OpenCode** (`OpenC`) | OpenCode Go 5h / Monthly · Weekly Remaining | Cross-subscription routing by active model |
-| **ZCode** (`ZCode`) | GLM / Go / GOAT Quotas · Local Rollout Stats | Read-only Accessibility follows visible model picker pre-send |
+## How to install (the easiest way)
 
-## Installation
-
-Requires a MacBook Pro with Touch Bar on macOS 12 or later.
+You'll need macOS 12 or later. The Touch Bar panel needs a MacBook Pro with a Touch Bar; the menu bar readout also works without one or with an external display.
 
 **Homebrew (recommended)**
 
@@ -46,33 +39,60 @@ Requires a MacBook Pro with Touch Bar on macOS 12 or later.
 brew install --cask daytimeflow/tap/codex-touchbar-usage
 ```
 
-> <sub>Installs the helper app, registers its LaunchAgent, and starts immediately. The cask keeps its legacy identifier for seamless upgrades; update with <code>brew upgrade --cask codex-touchbar-usage</code>.</sub>
+This registers a LaunchAgent and starts the helper immediately. The cask keeps its original identifier; update with `brew upgrade --cask codex-touchbar-usage`.
 
-**GitHub Release (Apple Silicon)**
+**GitHub Release (Apple Silicon)**: Download `CodexTouchBarUsage-v0.6.0-arm64.zip` and its `.sha256` from [Releases (v0.6.0)](https://github.com/Daytimeflow/AgentBar/releases/latest), verify the checksum, unzip, and run `./install.sh`.
 
-Download `CodexTouchBarUsage-v0.6.0-arm64.zip` and its `.sha256` from [Releases (v0.6.0)](https://github.com/Daytimeflow/AgentBar/releases/latest), verify the checksum, unzip, and run `./install.sh`.
+**What should you see on first run?** Find the AgentBar status icon in the macOS menu bar and click it to check status. Switch to an installed and signed-in supported client: on a MacBook Pro with a Touch Bar, its panel should appear. Menu bar quota depends on available client data; a blank readout is not a quota value. See the FAQ below if you need help.
 
-**Install from Source**
+<details>
+<summary><strong>Source install, diagnostics, uninstall, and development</strong></summary>
+
+### Install from source
 
 ```bash
 git clone https://github.com/Daytimeflow/AgentBar.git
 cd AgentBar && ./scripts/install_touchbar_helper.sh
 ```
 
----
+### Diagnostic CLI (isolated temporary cache, safe to run alongside the helper)
 
-<details open>
-<summary><strong>📸 View all 6 harness panels (static overview)</strong></summary>
+```bash
+HELPER=~/Applications/CodexTouchBarHelper.app/Contents/MacOS/CodexTouchBarHelper
 
-<br>
-<p align="center">
-  <img src="assets/multi-harness-showcase.png" alt="AgentBar v0.5.0 multi-harness static overview">
-</p>
-<p align="center"><sub>Authentic 1440×60 @2x OLED AppKit captures across all 6 AI coding harnesses, cross-subscription routing, and the tap-to-expand 5-column detail view.</sub></p>
+$HELPER --harnesses-json          # All 6 harnesses, active models & resolved subscription routes
+$HELPER --once-json               # Codex snapshot (supports --no-remote / --official-only)
+$HELPER --antigravity-once-json   # Antigravity quota pools & local stats
+$HELPER --claude-once-json        # Claude Code stats & active route
+$HELPER --opencode-once-json      # OpenCode Go quota & SQLite stats
+$HELPER --dsh-once-json           # DSH ledger & routing signal
+$HELPER --zcode-once-json         # ZCode subscription snapshot
+$HELPER --zcode-selection-json    # Check ZCode Accessibility trust & picker model
+```
+
+Inspect service status and logs:
+
+```bash
+launchctl print gui/$(id -u)/com.local.codex-touchbar-helper
+tail -f ~/.codex/touchbar-usage/helper.err.log ~/.codex/touchbar-usage/helper.out.log
+```
+
+### Uninstall & Development
+
+```bash
+# Uninstall (removes only the app & LaunchAgent; never touches ~/.codex or agent history)
+brew uninstall --cask codex-touchbar-usage   # Homebrew
+./uninstall.sh                                # Extracted release directory
+./scripts/uninstall_touchbar_helper.sh        # Source checkout
+
+# Build & unit tests
+./scripts/build_touchbar_helper.sh
+cd helper/CodexTouchBarHelper && swift test
+```
 
 </details>
 
-<details open>
+<details>
 <summary><strong>⚙️ Configuration (config.json), Data Sources &amp; Privacy</strong></summary>
 
 ### Configuration: `~/.codex/touchbar-usage/config.json`
@@ -108,55 +128,60 @@ Works out of the box with zero configuration. Optionally customize enabled harne
 
 </details>
 
-<details open>
-<summary><strong>🩺 CLI Diagnostics, FAQ &amp; Uninstall</strong></summary>
+## 6 supported AI tools
 
-### Diagnostic CLI (isolated temporary cache, safe to run alongside the helper)
+| Harness | Default Panel | Model Auto-Routing |
+| --- | --- | --- |
+| **Codex** (`ChatGPT / WebCodex`) | Official Weekly Quota · Reset Cards · Account Tokens | `Codex Official` |
+| **Antigravity** (`AGY`) | Gemini 5h / Weekly Quota · Local Tokens | Gemini → `Gem` · 3rd-party models → `3P` |
+| **DeepSeek Harness** (`DSH`) | Cost Ledger · Live Model Telemetry | GPT → `Codex` · Go / GOAT / GLM → matching pool · API → Balance view |
+| **Claude Code** (`Claude`) | Official 5h / Weekly Quota (fallback Local Tokens) | Auto-routes to `Claude Official` / `GLM` / `Go` / `GOAT` / `Codex` / `API` |
+| **OpenCode** (`OpenC`) | OpenCode Go 5h / Monthly · Weekly Remaining | Cross-subscription routing by active model |
+| **ZCode** (`ZCode`) | GLM / Go / GOAT Quotas · Local Rollout Stats | Read-only Accessibility follows visible model picker pre-send |
 
-```bash
-HELPER=~/Applications/CodexTouchBarHelper.app/Contents/MacOS/CodexTouchBarHelper
+<details>
+<summary><strong>📸 View all 6 harness panels (static overview)</strong></summary>
 
-$HELPER --harnesses-json          # All 6 harnesses, active models & resolved subscription routes
-$HELPER --once-json               # Codex snapshot (supports --no-remote / --official-only)
-$HELPER --antigravity-once-json   # Antigravity quota pools & local stats
-$HELPER --claude-once-json        # Claude Code stats & active route
-$HELPER --opencode-once-json      # OpenCode Go quota & SQLite stats
-$HELPER --dsh-once-json           # DSH ledger & routing signal
-$HELPER --zcode-once-json         # ZCode subscription snapshot
-$HELPER --zcode-selection-json    # Check ZCode Accessibility trust & picker model
-```
-
-Inspect service status and logs:
-
-```bash
-launchctl print gui/$(id -u)/com.local.codex-touchbar-helper
-tail -f ~/.codex/touchbar-usage/helper.err.log ~/.codex/touchbar-usage/helper.out.log
-```
-
-### FAQ
-
-- **Touch Bar is completely black**: If the system Control Strip is also missing, restart macOS services via `killall ControlStrip` (or `sudo pkill TouchBarServer`).
-- **Gatekeeper blocks the prebuilt archive**: Releases are ad-hoc signed (not Apple-notarized). Verify the SHA-256, approve **Open Anyway** in System Settings → Privacy & Security, or build locally from source.
-- **ZCode model following stops after upgrading**: Rebuilt ad-hoc binaries have a new signature. Open **Accessibility Settings** from the AgentBar menu bar icon, remove the old entry, and re-enable `CodexTouchBarHelper.app`.
-- **Antigravity shows a stale cache warning**: Caches older than 20 minutes are marked stale; make sure Cockpit Tools is running and has refreshed recently.
-- **Codex quota stops updating**: Run `codex login status` and re-authenticate with `codex login --device-auth` if needed.
-
-### Uninstall & Development
-
-```bash
-# Uninstall (removes only the app & LaunchAgent; never touches ~/.codex or agent history)
-brew uninstall --cask codex-touchbar-usage   # Homebrew
-./uninstall.sh                                # Extracted release directory
-./scripts/uninstall_touchbar_helper.sh        # Source checkout
-
-# Build & unit tests
-./scripts/build_touchbar_helper.sh
-cd helper/CodexTouchBarHelper && swift test
-```
+<br>
+<p align="center">
+  <img src="assets/multi-harness-showcase.png" alt="AgentBar v0.5.0 multi-harness static overview">
+</p>
+<p align="center"><sub>Authentic 1440×60 @2x OLED AppKit captures across all 6 AI coding harnesses, cross-subscription routing, and the tap-to-expand 5-column detail view.</sub></p>
 
 </details>
 
----
+## Who it's for / not for
+
+**A good fit** if you use AI coding tools often on macOS and want your quota visible in the Touch Bar or menu bar.
+
+**Not a fit** for Windows or Linux, or if you want to enter an API key into a third-party cloud service that manages your usage. AgentBar doesn't ask for an API key or upload prompts, chats, API keys, access tokens, or account emails. It reads existing local client data and, for some tools, their official quota endpoints. See the expandable data and privacy notes above for details.
+
+## FAQ
+
+- **Touch Bar completely black?** If the system Control Strip is missing too, restart the macOS service with `killall ControlStrip` (or `sudo pkill TouchBarServer`).
+- **Gatekeeper blocks the prebuilt archive?** Releases are ad-hoc signed and not Apple-notarized. Verify the SHA-256, choose **Open Anyway** in System Settings → Privacy & Security, or build from source.
+- **ZCode stops following the model after an update?** Open Accessibility Settings from the menu bar, remove the old entry, and re-enable `CodexTouchBarHelper.app`; macOS treats an updated ad-hoc signed binary as new.
+
+<details>
+<summary>Quota data not updating?</summary>
+
+- **Antigravity cache is stale**: Data older than 20 minutes is marked stale; check that Cockpit Tools is running and refresh its quota.
+- **Codex quota stops updating**: Check `codex login status` and run `codex login --device-auth` if needed.
+
+</details>
+
+For anything else, please open an [issue](https://github.com/Daytimeflow/AgentBar/issues).
+
+## 🌟 About
+
+Daytimeflow built this little tool for everyday use and shared it as open source. If it saves you a few trips to a quota page too, a ⭐ is always appreciated.
+
+[More of my open-source tools → Daytimeflow](https://github.com/Daytimeflow)
+
+<!-- Add a link here when a hands-on article or video is published. -->
+
+<details>
+<summary>Support and sponsorship</summary>
 
 <div align="center">
   <h3>Support</h3>
@@ -173,3 +198,5 @@ cd helper/CodexTouchBarHelper && swift test
   </table>
   <p><sub>MIT License · Independent open-source utility, not affiliated with OpenAI, Google, Anthropic, DeepSeek, OpenCode, or ZCode · Uses macOS private system-modal Touch Bar APIs for local developer workflows.</sub></p>
 </div>
+
+</details>

@@ -2,14 +2,15 @@
   <img src="assets/logo.svg" width="80" alt="AgentBar logo">
   <h1>AgentBar</h1>
   <p><sub>原 Codex Touch Bar Usage</sub></p>
-  <p><strong>面向 6 大 AI Coding Agent 的原生 MacBook Pro Touch Bar 额度与 Token 监视器。<br>切应用换面板，切模型换订阅。</strong></p>
+  <p><strong>写代码时，抬眼就能看到 AI 额度和 Token。<br>切应用换面板，切模型换订阅。</strong></p>
   <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
   <p>
     <a href="https://github.com/Daytimeflow/AgentBar/releases/latest"><img src="https://img.shields.io/github/v/release/Daytimeflow/AgentBar?style=flat-square&color=6CD438" alt="Release"></a>
-    <img src="https://img.shields.io/badge/macOS-12%2B%20Touch%20Bar-111?style=flat-square&logo=apple" alt="macOS 12+ Touch Bar">
+    <img src="https://img.shields.io/badge/macOS-12%2B-111?style=flat-square&logo=apple" alt="macOS 12+">
     <img src="https://img.shields.io/badge/Swift-AppKit-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift AppKit">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-111?style=flat-square" alt="License: MIT"></a>
   </p>
+  <p><a href="#它解决什么问题">解决什么问题</a> · <a href="#怎么装最省事的办法">怎么装</a> · <a href="#支持的-6-款-ai-工具">支持列表</a> · <a href="#适合谁--不适合谁">适合/不适合</a> · <a href="#常见问题">常见问题</a> · <a href="#-关于">关于</a></p>
 </div>
 
 <p align="center">
@@ -17,28 +18,20 @@
 </p>
 <p align="center"><sub>原生 AppKit OLED 渲染：聚焦受支持的 AI 编程客户端自动切换面板，切换模型自动切换订阅额度池，切离后立即恢复系统控制条。</sub></p>
 
----
+## 它解决什么问题？
 
-## 核心特性
+开着好几个 AI 编程工具写代码，总要切窗口、翻网页看看额度还剩多少，生怕写到一半突然撞限额。MacBook Pro 键盘上方那条吃灰多年的 Touch Bar，正好抬眼就能看见。
 
-- **前台零延迟自动切换** — 基于 `NSWorkspace` 事件驱动（~0.03 ms），聚焦受支持的 AI Agent 应用立即接管 Touch Bar；切往其他应用自动恢复系统控制条，隐藏期间零后台轮询。
-- **切模型自动切换订阅池（v0.5.0）** — 将客户端与订阅解耦：在 DSH / Antigravity / Claude Code / OpenCode / ZCode 内切换模型或端点时，左侧额度条自动切至真实订阅池，右侧保留当前客户端 Token 与费用。
-- **菜单栏实时额度 + 原生 OLED 仪表盘（v0.6.0）** — 纯 Swift + AppKit 自绘（稳态 `0.0%` CPU），顶部菜单栏图标旁可直接展示紧凑额度（支持剩余/已用切换，无 Touch Bar 或外接屏同样好用）；轻触 Touch Bar 展开 5 列明细与静态推理档位（`Effort`）微标，严格只读零密钥落盘。
+- **切应用，面板跟着换**：聚焦支持的客户端就显示对应信息，切走后恢复系统控制条。
+- **切模型，订阅池跟着换**：支持的客户端切模型或端点时，左侧额度跟随订阅池，右侧保留当前客户端的 Token 和费用。
+- **没有 Touch Bar 也能看菜单栏**：紧凑额度可切换显示剩余或已用，外接屏时也方便。
+- **原生 Swift + AppKit**：轻触展开 5 列明细和静态 `Effort` 微标；基于 `NSWorkspace` 事件驱动（约 0.03 ms），隐藏期间不轮询，原有实测稳态 CPU 为 `0.0%`。
 
-## 支持矩阵
+<!-- 发布小红书/公众号实拍讲解后在此补充链接 -->
 
-| 客户端 | 默认面板 | 换模型自动切换 |
-| --- | --- | --- |
-| **Codex** (`ChatGPT / WebCodex`) | 官方周额度 · 重置卡 · 账户 Token | 固定 `Codex 官方` |
-| **Antigravity** (`AGY`) | Gemini 5h / 周额度 · 本地 Token | Gemini → `Gem` · 第三方模型 → `3P` |
-| **DeepSeek Harness** (`DSH`) | 账本费用 · 实时模型遥测 | GPT → `Codex` · Go / GOAT / GLM → 对应池 · API → 按量视图 |
-| **Claude Code** (`Claude`) | 官方 5h / 周额度（回退本地 Token） | 按自定义端点自动切 `Claude 官方` / `GLM` / `Go` / `GOAT` / `Codex` / `API` |
-| **OpenCode** (`OpenC`) | OpenCode Go 5h / 月额度 · 周余量 | 按活跃模型跨订阅池自动路由 |
-| **ZCode** (`ZCode`) | GLM / Go / GOAT 额度 · 本地统计 | 辅助功能只读跟随选中模型（发消息前即切） |
+## 怎么装？（最省事的办法）
 
-## 安装
-
-需要带 Touch Bar 的 MacBook Pro（macOS 12+）。
+需要 macOS 12 或更新版本；Touch Bar 面板需要带 Touch Bar 的 MacBook Pro，菜单栏额度也适用于没有 Touch Bar 或使用外接屏的场景。
 
 **Homebrew（推荐）**
 
@@ -46,33 +39,60 @@
 brew install --cask daytimeflow/tap/codex-touchbar-usage
 ```
 
-> <sub>安装后自动注册 LaunchAgent 并立即启动。Cask 沿用原标识符以保证旧用户无痛升级；升级执行 <code>brew upgrade --cask codex-touchbar-usage</code>。</sub>
+安装后会自动注册 LaunchAgent 并立即启动。Cask 沿用原标识符，升级时运行 `brew upgrade --cask codex-touchbar-usage`。
 
-**GitHub Release（Apple Silicon）**
+**GitHub Release（Apple Silicon）**：从 [Releases (v0.6.0)](https://github.com/Daytimeflow/AgentBar/releases/latest) 下载 `CodexTouchBarUsage-v0.6.0-arm64.zip` 和 `.sha256`，校验后解压并运行 `./install.sh`。
 
-从 [Releases (v0.6.0)](https://github.com/Daytimeflow/AgentBar/releases/latest) 下载 `CodexTouchBarUsage-v0.6.0-arm64.zip` 与 `.sha256`，校验后解压运行 `./install.sh`。
+**首次运行怎么看是否成功？** 找到 macOS 菜单栏里的 AgentBar 状态图标，点击可查看状态；切到已安装并登录的受支持客户端，在有 Touch Bar 的 MacBook Pro 上应看到对应面板。菜单栏额度取决于客户端数据是否可用，未读取到时不要把空白当作真实额度。下方常见问题可帮助排查。
 
-**源码编译安装**
+<details>
+<summary><strong>源码安装、诊断、卸载与本地开发</strong></summary>
+
+### 源码编译安装
 
 ```bash
 git clone https://github.com/Daytimeflow/AgentBar.git
 cd AgentBar && ./scripts/install_touchbar_helper.sh
 ```
 
----
+### CLI 诊断命令（临时目录只读运行，不污染常驻缓存）
 
-<details open>
-<summary><strong>📸 查看全部 6 大客户端静态总览图</strong></summary>
+```bash
+HELPER=~/Applications/CodexTouchBarHelper.app/Contents/MacOS/CodexTouchBarHelper
 
-<br>
-<p align="center">
-  <img src="assets/multi-harness-showcase.png" alt="AgentBar v0.5.0 全部 6 大客户端静态总览">
-</p>
-<p align="center"><sub>原生 AppKit 1440×60 @2x OLED 实拍：覆盖 6 大 AI Coding Agent、跨订阅自动路由与轻触 5 列明细视图。</sub></p>
+$HELPER --harnesses-json          # 汇总查看全部 6 个客户端的面板、模型与订阅路由
+$HELPER --once-json               # Codex 快照（支持 --no-remote / --official-only）
+$HELPER --antigravity-once-json   # Antigravity 额度与统计
+$HELPER --claude-once-json        # Claude Code 统计与路由
+$HELPER --opencode-once-json      # OpenCode Go 额度与数据库统计
+$HELPER --dsh-once-json           # DSH 费用账本与路由信号
+$HELPER --zcode-once-json         # ZCode 套餐快照
+$HELPER --zcode-selection-json    # 检查 ZCode 辅助功能权限与当前选中模型
+```
+
+查看后台服务与日志：
+
+```bash
+launchctl print gui/$(id -u)/com.local.codex-touchbar-helper
+tail -f ~/.codex/touchbar-usage/helper.err.log ~/.codex/touchbar-usage/helper.out.log
+```
+
+### 卸载与本地开发
+
+```bash
+# 卸载（仅移除 App 与 LaunchAgent，不会删除 ~/.codex 或任何会话记录）
+brew uninstall --cask codex-touchbar-usage   # Homebrew 安装
+./uninstall.sh                                # Release 解压目录
+./scripts/uninstall_touchbar_helper.sh        # 源码目录
+
+# 本地构建与单测
+./scripts/build_touchbar_helper.sh
+cd helper/CodexTouchBarHelper && swift test
+```
 
 </details>
 
-<details open>
+<details>
 <summary><strong>⚙️ 配置（config.json）、数据来源与隐私说明</strong></summary>
 
 ### 配置文件：`~/.codex/touchbar-usage/config.json`
@@ -108,55 +128,60 @@ cd AgentBar && ./scripts/install_touchbar_helper.sh
 
 </details>
 
-<details open>
-<summary><strong>🩺 CLI 诊断命令、常见问题与卸载</strong></summary>
+## 支持的 6 款 AI 工具
 
-### CLI 诊断命令（临时目录只读运行，不污染常驻缓存）
+| 客户端 | 默认面板 | 换模型自动切换 |
+| --- | --- | --- |
+| **Codex** (`ChatGPT / WebCodex`) | 官方周额度 · 重置卡 · 账户 Token | 固定 `Codex 官方` |
+| **Antigravity** (`AGY`) | Gemini 5h / 周额度 · 本地 Token | Gemini → `Gem` · 第三方模型 → `3P` |
+| **DeepSeek Harness** (`DSH`) | 账本费用 · 实时模型遥测 | GPT → `Codex` · Go / GOAT / GLM → 对应池 · API → 按量视图 |
+| **Claude Code** (`Claude`) | 官方 5h / 周额度（回退本地 Token） | 按自定义端点自动切 `Claude 官方` / `GLM` / `Go` / `GOAT` / `Codex` / `API` |
+| **OpenCode** (`OpenC`) | OpenCode Go 5h / 月额度 · 周余量 | 按活跃模型跨订阅池自动路由 |
+| **ZCode** (`ZCode`) | GLM / Go / GOAT 额度 · 本地统计 | 辅助功能只读跟随选中模型（发消息前即切） |
 
-```bash
-HELPER=~/Applications/CodexTouchBarHelper.app/Contents/MacOS/CodexTouchBarHelper
+<details>
+<summary><strong>📸 查看全部 6 大客户端静态总览图</strong></summary>
 
-$HELPER --harnesses-json          # 汇总查看全部 6 个客户端的面板、模型与订阅路由
-$HELPER --once-json               # Codex 快照（支持 --no-remote / --official-only）
-$HELPER --antigravity-once-json   # Antigravity 额度与统计
-$HELPER --claude-once-json        # Claude Code 统计与路由
-$HELPER --opencode-once-json      # OpenCode Go 额度与数据库统计
-$HELPER --dsh-once-json           # DSH 费用账本与路由信号
-$HELPER --zcode-once-json         # ZCode 套餐快照
-$HELPER --zcode-selection-json    # 检查 ZCode 辅助功能权限与当前选中模型
-```
-
-查看后台服务与日志：
-
-```bash
-launchctl print gui/$(id -u)/com.local.codex-touchbar-helper
-tail -f ~/.codex/touchbar-usage/helper.err.log ~/.codex/touchbar-usage/helper.out.log
-```
-
-### 常见问题
-
-- **Touch Bar 全黑 / 无显示**：若系统控制条也消失，执行 `killall ControlStrip`（或 `sudo pkill TouchBarServer`）重启系统服务。
-- **Gatekeeper 拦截预构建包**：包采用 ad-hoc 签名未做 Apple notarization，校验 SHA-256 后在「系统设置 → 隐私与安全」点击**仍要打开**，或改用源码编译安装。
-- **更新后 ZCode 模型跟随失效**：ad-hoc 签名更新后 macOS 会视为新二进制。请从菜单栏点击「打开辅助功能设置」，移除旧条目并重新勾选 `CodexTouchBarHelper.app`。
-- **Antigravity 提示配额缓存较旧**：缓存超过 20 分钟未更新会标为 stale，请确认本机 Cockpit Tools 正在运行并刷新一次额度。
-- **Codex 额度不更新**：运行 `codex login status` 确认登录态，必要时执行 `codex login --device-auth`。
-
-### 卸载与本地开发
-
-```bash
-# 卸载（仅移除 App 与 LaunchAgent，不会删除 ~/.codex 或任何会话记录）
-brew uninstall --cask codex-touchbar-usage   # Homebrew 安装
-./uninstall.sh                                # Release 解压目录
-./scripts/uninstall_touchbar_helper.sh        # 源码目录
-
-# 本地构建与单测
-./scripts/build_touchbar_helper.sh
-cd helper/CodexTouchBarHelper && swift test
-```
+<br>
+<p align="center">
+  <img src="assets/multi-harness-showcase.png" alt="AgentBar v0.5.0 全部 6 大客户端静态总览">
+</p>
+<p align="center"><sub>原生 AppKit 1440×60 @2x OLED 实拍：覆盖 6 大 AI Coding Agent、跨订阅自动路由与轻触 5 列明细视图。</sub></p>
 
 </details>
 
----
+## 适合谁 / 不适合谁
+
+**适合**：用 macOS 经常和 AI 编程工具打交道，希望在 Touch Bar 或菜单栏随时看额度的人。
+
+**不适合**：Windows / Linux 用户；以及希望手动输入 API Key、让第三方云服务代管用量的人。AgentBar 不索要 API Key，不上传提示词、聊天内容、API Key、Access Token 或账号邮箱；它读取本机已有客户端数据，并在部分工具需要时读取其官方额度接口。数据来源和隐私细节见上方折叠说明。
+
+## 常见问题
+
+- **Touch Bar 全黑 / 无显示？** 如果系统控制条也消失，运行 `killall ControlStrip`（或 `sudo pkill TouchBarServer`）重启系统服务。
+- **Gatekeeper 拦截预构建包？** 包采用 ad-hoc 签名，未经过 Apple notarization；校验 SHA-256 后在「系统设置 → 隐私与安全」选择**仍要打开**，或从源码安装。
+- **更新后 ZCode 模型跟随失效？** 在菜单栏打开辅助功能设置，移除旧条目并重新勾选 `CodexTouchBarHelper.app`；ad-hoc 签名更新后 macOS 会把它视为新二进制。
+
+<details>
+<summary>额度数据没有更新？</summary>
+
+- **Antigravity 缓存较旧**：超过 20 分钟未更新会标为 stale；确认本机 Cockpit Tools 正在运行并刷新一次额度。
+- **Codex 额度不更新**：运行 `codex login status` 确认登录态，必要时执行 `codex login --device-auth`。
+
+</details>
+
+遇到其他问题，欢迎到 [Issues](https://github.com/Daytimeflow/AgentBar/issues) 反馈。
+
+## 🌟 关于
+
+这是 Daytimeflow 自己每天在用的小工具，顺手开源分享出来。要是它也帮你省下了来回切页的功夫，欢迎给个 ⭐。
+
+[更多我的开源工具 → Daytimeflow](https://github.com/Daytimeflow)
+
+<!-- 发布小红书/公众号实拍讲解后在此补充链接 -->
+
+<details>
+<summary>支持与赞助</summary>
 
 <div align="center">
   <h3>支持与赞助</h3>
@@ -173,3 +198,5 @@ cd helper/CodexTouchBarHelper && swift test
   </table>
   <p><sub>MIT License · 独立开源工具，与 OpenAI / Google / Anthropic / DeepSeek / OpenCode / ZCode 无官方隶属关系 · 使用 macOS 私有 system-modal Touch Bar API，面向本地开发工作流。</sub></p>
 </div>
+
+</details>
